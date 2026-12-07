@@ -63,7 +63,7 @@ export const SAMPLE_POEMS: SamplePoemSeed[] = [
     classOrSubject: '7A',
     rosterId: 'siswa-7a-01',
     title: 'Embun Pagi di Halaman Sekolah',
-    theme: 'Alam & Lingkungan Desa',
+    theme: 'Rukun dengan Teman',
     content: `Pagi menyapa lembut di gerbang Sukowono
 Embun menggantung pada daun mangga tua
 Langkah kecil kami menyusuri koridor tenang
@@ -91,7 +91,7 @@ Menjadi pelita bagi hari esok negeri`,
     classOrSubject: '7A',
     rosterId: 'siswa-7a-02',
     title: 'Pagi Cerah di Gerbang Sekolah',
-    theme: 'Alam & Lingkungan Desa',
+    theme: 'Rukun dengan Teman',
     content: `Pagi menyapa lembut di gerbang Sukowono
 Embun menggantung pada daun mangga tua
 Langkah kecil kami menyusuri koridor tenang
@@ -118,7 +118,7 @@ Dari ruang kelas kami merangkai mimpi`,
     classOrSubject: '8A',
     rosterId: 'siswa-8a-01',
     title: 'Sepatu Lusuh dan Jalan Berbatu',
-    theme: 'Perjuangan & Cita-cita',
+    theme: 'Rukun dengan Teman',
     content: `Subuh belum lagi usai di dusun kami
 Ibu menyalakan tungku, ayah menyiapkan cangkul
 Sepatu kanvas yang mulai memudar warnanya
@@ -146,7 +146,7 @@ Adalah janji sunyi untuk membalas peluh orang tua`,
     classOrSubject: '9A',
     rosterId: 'siswa-9a-01',
     title: 'Surat untuk Bangku Kelas Sembilan',
-    theme: 'Persahabatan & Remaja',
+    theme: 'Rukun dengan Teman',
     content: `Sebentar lagi bel perpisahan akan berdering
 Meninggalkan guratan spidol di papan putih
 Tawa di kantin saat istirahat singkat
@@ -174,7 +174,7 @@ Ingatlah pernah ada rumah bernama Sukowono`,
     classOrSubject: 'Guru Bahasa Indonesia',
     rosterId: 'guru-01',
     title: 'Di Balik Meja Guru yang Redup',
-    theme: 'Pendidikan & Guru',
+    theme: 'Rukun dengan Teman',
     content: `Ketika koridor sekolah telah sepi oleh langkah
 Kertas tugas masih terbentang di atas meja kayu
 Membaca satu per satu suara hati anak-anak bangsa
@@ -202,7 +202,7 @@ Melainkan menjaga agar nyala ingin tahu tak pernah padam`,
     classOrSubject: 'Guru IPA',
     rosterId: 'guru-02',
     title: 'Laboratorium Alam Lereng Argopuro',
-    theme: 'Alam & Lingkungan Desa',
+    theme: 'Rukun dengan Teman',
     content: `Sebelum mikroskop menyingkap rahasia sel daun
 Kaki-kaki muda telah mengenal tanah basah sawah
 Di Sukowono, setiap tetes hujan adalah pelajaran fisika

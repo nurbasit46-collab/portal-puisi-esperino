@@ -36,7 +36,7 @@ export function SubmitPoemView({ onSubmitted }: SubmitPoemViewProps) {
       : STUDENT_CLASSES[0]
   );
   const [title, setTitle] = useState('');
-  const [theme, setTheme] = useState<string>(POEM_THEMES[0]);
+  const theme = POEM_THEMES[0];
   const [content, setContent] = useState('');
   const [authorNote, setAuthorNote] = useState('');
 
@@ -277,20 +277,15 @@ export function SubmitPoemView({ onSubmitted }: SubmitPoemViewProps) {
 
             <div>
               <label htmlFor="poem-theme" className="block text-xs font-medium text-slate-700 mb-1.5">
-                Tema Puisi
+                Tema Puisi (Tema Resmi)
               </label>
-              <select
+              <input
                 id="poem-theme"
+                type="text"
+                readOnly
                 value={theme}
-                onChange={(e) => setTheme(e.target.value)}
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900"
-              >
-                {POEM_THEMES.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
+                className="w-full px-3 py-2 text-sm font-medium text-slate-800 bg-slate-50 border border-slate-300 rounded-lg cursor-default focus:outline-none"
+              />
             </div>
           </div>
 

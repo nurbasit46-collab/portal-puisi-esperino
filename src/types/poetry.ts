@@ -58,14 +58,10 @@ export const TEACHER_SUBJECTS = [
   'Guru BK',
 ] as const;
 
+export const DEFAULT_POEM_THEME = 'Rukun dengan Teman';
+
 export const POEM_THEMES = [
-  'Alam & Lingkungan Desa',
-  'Pendidikan & Guru',
-  'Perjuangan & Cita-cita',
-  'Keluarga & Kasih Sayang',
-  'Budaya & Kearifan Lokal',
-  'Refleksi & Spiritualitas',
-  'Persahabatan & Remaja',
+  'Rukun dengan Teman',
 ] as const;
 
 export const ANTHOLOGY_SECTIONS = [

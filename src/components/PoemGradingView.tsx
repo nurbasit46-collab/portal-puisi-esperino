@@ -50,7 +50,6 @@ export function PoemGradingView() {
   // Student edit mode state
   const [editingOwn, setEditingOwn] = useState(false);
   const [editTitle, setEditTitle] = useState('');
-  const [editTheme, setEditTheme] = useState('');
   const [editContent, setEditContent] = useState('');
   const [editNote, setEditNote] = useState('');
 
@@ -133,7 +132,6 @@ export function PoemGradingView() {
   const startEditOwn = () => {
     if (!activePoem) return;
     setEditTitle(activePoem.title);
-    setEditTheme(activePoem.theme);
     setEditContent(activePoem.content);
     setEditNote(activePoem.authorNote);
     setEditingOwn(true);
@@ -150,7 +148,7 @@ export function PoemGradingView() {
         classOrSubject: activePoem.classOrSubject,
         rosterId: activePoem.rosterId,
         title: editTitle,
-        theme: editTheme,
+        theme: POEM_THEMES[0],
         content: editContent,
         authorNote: editNote,
       });
@@ -461,17 +459,12 @@ export function PoemGradingView() {
                         onChange={(e) => setEditTitle(e.target.value)}
                         className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
                       />
-                      <select
-                        value={editTheme}
-                        onChange={(e) => setEditTheme(e.target.value)}
-                        className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
-                      >
-                        {POEM_THEMES.map((t) => (
-                          <option key={t} value={t}>
-                            {t}
-                          </option>
-                        ))}
-                      </select>
+                      <input
+                        type="text"
+                        readOnly
+                        value={POEM_THEMES[0]}
+                        className="px-3 py-2 text-sm font-medium text-slate-800 bg-slate-50 border border-slate-300 rounded-lg cursor-default"
+                      />
                     </div>
                     <textarea
                       rows={10}

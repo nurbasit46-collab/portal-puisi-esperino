@@ -449,7 +449,16 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal masuk dengan Google.';
-      setAuthError(msg);
+      if (msg.includes('auth/unauthorized-domain')) {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'domain ini';
+        setAuthError(
+          `Domain "${host}" belum didaftarkan di Firebase Authentication. Buka Firebase Console → Authentication → Settings → Authorized domains, lalu tambahkan "${host}".`
+        );
+      } else if (msg.includes('auth/popup-closed-by-user')) {
+        setAuthError('Jendela login Google ditutup sebelum proses selesai.');
+      } else {
+        setAuthError(msg);
+      }
     }
   }, []);
 
