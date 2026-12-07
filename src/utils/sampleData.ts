@@ -50,6 +50,7 @@ export const SAMPLE_ROSTER: SampleRosterSeed[] = [
   { rosterId: 'siswa-8b-01', fullName: 'Eka Putri Ramadhani', participantRole: 'siswa', classOrSubject: '8B', nipOrNis: '20250819' },
   { rosterId: 'siswa-9a-01', fullName: 'Fajar Hidayatullah', participantRole: 'siswa', classOrSubject: '9A', nipOrNis: '20240903' },
   { rosterId: 'siswa-9b-01', fullName: 'Gita Cahya Ningrum', participantRole: 'siswa', classOrSubject: '9B', nipOrNis: '20240918' },
+  { rosterId: 'kepala-sekolah-tuka', fullName: 'Tuka', participantRole: 'guru', classOrSubject: 'Kepala Sekolah', nipOrNis: '' },
   { rosterId: 'guru-01', fullName: 'Dra. Siti Aminah, M.Pd.', participantRole: 'guru', classOrSubject: 'Guru Bahasa Indonesia', nipOrNis: '197804122005012008' },
   { rosterId: 'guru-02', fullName: 'Ahmad Fauzi, S.Pd.', participantRole: 'guru', classOrSubject: 'Guru IPA', nipOrNis: '198509192010011012' },
   { rosterId: 'guru-03', fullName: 'Rina Kusuma Wardani, S.Pd.', participantRole: 'guru', classOrSubject: 'Guru Seni Budaya', nipOrNis: '199002142019032009' },

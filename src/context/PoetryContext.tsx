@@ -124,6 +124,10 @@ interface PoetryContextValue {
   importRosterBatch: (items: RosterInput[]) => Promise<number>;
   deleteRosterMember: (rosterId: string) => Promise<void>;
   updateUserRole: (uid: string, role: UserRole) => Promise<void>;
+  updateUserProfileByAdmin: (
+    uid: string,
+    updates: { role?: UserRole; classOrSubject?: string; displayName?: string }
+  ) => Promise<void>;
   saveAnthologySettings: (settings: Omit<AnthologySettings, 'editionId' | 'updatedBy' | 'updatedAt'>) => Promise<void>;
   seedSampleSchoolData: () => Promise<void>;
   runFullDuplicateScan: () => Promise<number>;
@@ -763,6 +767,37 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const updateUserProfileByAdmin = useCallback(
+    async (
+      uid: string,
+      updates: { role?: UserRole; classOrSubject?: string; displayName?: string }
+    ) => {
+      const payload: Record<string, unknown> = {
+        updatedAt: serverTimestamp(),
+      };
+      if (updates.role !== undefined) {
+        payload.role = updates.role;
+      }
+      if (updates.classOrSubject !== undefined) {
+        payload.classOrSubject = updates.classOrSubject
+          .trim()
+          .slice(0, BLUEPRINT_LIMITS.classOrSubjectMax);
+      }
+      if (updates.displayName !== undefined) {
+        const cleanName = updates.displayName.trim().slice(0, BLUEPRINT_LIMITS.displayNameMax);
+        if (cleanName.length >= BLUEPRINT_LIMITS.displayNameMin) {
+          payload.displayName = cleanName;
+        }
+      }
+      try {
+        await updateDoc(doc(db, 'users', uid), payload);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
+      }
+    },
+    []
+  );
+
   const saveAnthologySettings = useCallback(
     async (settings: Omit<AnthologySettings, 'editionId' | 'updatedBy' | 'updatedAt'>) => {
       if (!user) throw new Error('Anda belum masuk.');
@@ -952,6 +987,7 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
     importRosterBatch,
     deleteRosterMember,
     updateUserRole,
+    updateUserProfileByAdmin,
     saveAnthologySettings,
     seedSampleSchoolData,
     runFullDuplicateScan,

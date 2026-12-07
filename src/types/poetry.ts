@@ -45,6 +45,7 @@ export const STUDENT_CLASSES = [
 ] as const;
 
 export const TEACHER_SUBJECTS = [
+  'Kepala Sekolah',
   'Guru Bahasa Indonesia',
   'Guru Bahasa Inggris',
   'Guru IPA',
