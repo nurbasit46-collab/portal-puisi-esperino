@@ -1,0 +1,421 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Explicitly granted admin privilege record for SMPN 1 Sukowono literacy coordinators.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 180
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile with role and school affiliation (PII protected).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 180
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "guru", "siswa"]
+        },
+        "classOrSubject": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "nipOrNis": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "role", "classOrSubject", "createdAt", "updatedAt"]
+    },
+    "RosterMember": {
+      "title": "RosterMember",
+      "description": "Target student or teacher roster entry for tracking poetry submission compliance (no PII).",
+      "type": "object",
+      "properties": {
+        "rosterId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "participantRole": {
+          "type": "string",
+          "enum": ["siswa", "guru"]
+        },
+        "classOrSubject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "nipOrNis": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["rosterId", "fullName", "participantRole", "classOrSubject", "createdBy", "createdAt", "updatedAt"]
+    },
+    "PoemSubmission": {
+      "title": "PoemSubmission",
+      "description": "Poetry submission by a student or teacher with duplicate detection metadata, rubric grading, and anthology curation fields.",
+      "type": "object",
+      "properties": {
+        "poemId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "authorRole": {
+          "type": "string",
+          "enum": ["siswa", "guru"]
+        },
+        "classOrSubject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "rosterId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "theme": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "content": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 12000
+        },
+        "authorNote": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "wordCount": {
+          "type": "number"
+        },
+        "lineCount": {
+          "type": "number"
+        },
+        "normalizedHash": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "duplicateStatus": {
+          "type": "string",
+          "enum": ["unik", "mirip", "duplikat"]
+        },
+        "similarityScore": {
+          "type": "number"
+        },
+        "matchedPoemId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "matchedTitle": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "matchedAuthorName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "reviewStatus": {
+          "type": "string",
+          "enum": ["menunggu", "dinilai", "revisi"]
+        },
+        "curationStatus": {
+          "type": "string",
+          "enum": ["masuk", "kandidat", "terpilih", "ditolak"]
+        },
+        "rubricDiksi": {
+          "type": "number"
+        },
+        "rubricTema": {
+          "type": "number"
+        },
+        "rubricKeaslian": {
+          "type": "number"
+        },
+        "rubricIrama": {
+          "type": "number"
+        },
+        "totalScore": {
+          "type": "number"
+        },
+        "teacherFeedback": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "gradedByUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "gradedByName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "anthologySection": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "anthologyOrder": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "poemId",
+        "authorUid",
+        "authorName",
+        "authorRole",
+        "classOrSubject",
+        "rosterId",
+        "title",
+        "theme",
+        "content",
+        "authorNote",
+        "wordCount",
+        "lineCount",
+        "normalizedHash",
+        "duplicateStatus",
+        "similarityScore",
+        "matchedPoemId",
+        "matchedTitle",
+        "matchedAuthorName",
+        "reviewStatus",
+        "curationStatus",
+        "rubricDiksi",
+        "rubricTema",
+        "rubricKeaslian",
+        "rubricIrama",
+        "totalScore",
+        "teacherFeedback",
+        "gradedByUid",
+        "gradedByName",
+        "anthologySection",
+        "anthologyOrder",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PoemFingerprint": {
+      "title": "PoemFingerprint",
+      "description": "Hashed non-readable fingerprint for automatic client-side duplicate checking without exposing poem text.",
+      "type": "object",
+      "properties": {
+        "poemId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "schoolCode": {
+          "type": "string",
+          "enum": ["SMPN1SUKOWONO"]
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "normalizedHash": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "lineHashes": {
+          "type": "array"
+        },
+        "shingleHashes": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["poemId", "schoolCode", "authorUid", "normalizedHash", "lineHashes", "shingleHashes", "createdAt"]
+    },
+    "AnthologySettings": {
+      "title": "AnthologySettings",
+      "description": "Configuration and foreword metadata for the SMPN 1 Sukowono school poetry anthology book.",
+      "type": "object",
+      "properties": {
+        "editionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bookTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 150
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "academicYear": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "publisherName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "forewordTitle": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "forewordText": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "forewordAuthor": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "submissionDeadline": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "editionId",
+        "bookTitle",
+        "subtitle",
+        "academicYear",
+        "publisherName",
+        "forewordTitle",
+        "forewordText",
+        "forewordAuthor",
+        "submissionDeadline",
+        "updatedBy",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Admin privilege lookup documents."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles containing verified email and school role."
+    },
+    "/roster/{rosterId}": {
+      "schema": { "$ref": "#/entities/RosterMember" },
+      "description": "Master directory of students and teachers assigned to submit poetry."
+    },
+    "/poems/{poemId}": {
+      "schema": { "$ref": "#/entities/PoemSubmission" },
+      "description": "Collected poetry submissions from students and teachers."
+    },
+    "/poem_fingerprints/{poemId}": {
+      "schema": { "$ref": "#/entities/PoemFingerprint" },
+      "description": "Hashed fingerprints of submitted poems for duplicate detection."
+    },
+    "/anthology_settings/{editionId}": {
+      "schema": { "$ref": "#/entities/AnthologySettings" },
+      "description": "Anthology book metadata and publication settings."
+    }
+  }
+}

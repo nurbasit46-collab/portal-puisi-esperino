@@ -1,0 +1,332 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1: Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Pillar 3: Reusable Hardened Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'nurbasit.46@guru.smp.belajar.id';
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        isBootstrappedAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+        )
+      );
+    }
+
+    function isTeacher() {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'guru';
+    }
+
+    // Pillar 2: Validation Blueprints
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 180 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'classOrSubject', 'nipOrNis', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'email', 'role', 'classOrSubject', 'nipOrNis', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 100 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 180 &&
+        data.role in ['admin', 'guru', 'siswa'] &&
+        data.classOrSubject is string && data.classOrSubject.size() <= 80 &&
+        data.nipOrNis is string && data.nipOrNis.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRosterMember(data) {
+      return data.keys().hasAll(['rosterId', 'fullName', 'participantRole', 'classOrSubject', 'nipOrNis', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['rosterId', 'fullName', 'participantRole', 'classOrSubject', 'nipOrNis', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.rosterId) &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100 &&
+        data.participantRole in ['siswa', 'guru'] &&
+        data.classOrSubject is string && data.classOrSubject.size() >= 1 && data.classOrSubject.size() <= 60 &&
+        data.nipOrNis is string && data.nipOrNis.size() <= 40 &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPoem(data) {
+      return data.keys().hasAll([
+          'poemId', 'authorUid', 'authorName', 'authorRole', 'classOrSubject', 'rosterId',
+          'title', 'theme', 'content', 'authorNote', 'wordCount', 'lineCount', 'normalizedHash',
+          'duplicateStatus', 'similarityScore', 'matchedPoemId', 'matchedTitle', 'matchedAuthorName',
+          'reviewStatus', 'curationStatus', 'rubricDiksi', 'rubricTema', 'rubricKeaslian', 'rubricIrama',
+          'totalScore', 'teacherFeedback', 'gradedByUid', 'gradedByName',
+          'anthologySection', 'anthologyOrder', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'poemId', 'authorUid', 'authorName', 'authorRole', 'classOrSubject', 'rosterId',
+          'title', 'theme', 'content', 'authorNote', 'wordCount', 'lineCount', 'normalizedHash',
+          'duplicateStatus', 'similarityScore', 'matchedPoemId', 'matchedTitle', 'matchedAuthorName',
+          'reviewStatus', 'curationStatus', 'rubricDiksi', 'rubricTema', 'rubricKeaslian', 'rubricIrama',
+          'totalScore', 'teacherFeedback', 'gradedByUid', 'gradedByName',
+          'anthologySection', 'anthologyOrder', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.poemId) &&
+        isValidId(data.authorUid) &&
+        data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 100 &&
+        data.authorRole in ['siswa', 'guru'] &&
+        data.classOrSubject is string && data.classOrSubject.size() >= 1 && data.classOrSubject.size() <= 60 &&
+        data.rosterId is string && data.rosterId.size() <= 128 &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 140 &&
+        data.theme is string && data.theme.size() >= 2 && data.theme.size() <= 60 &&
+        data.content is string && data.content.size() >= 10 && data.content.size() <= 12000 &&
+        data.authorNote is string && data.authorNote.size() <= 500 &&
+        data.wordCount is number && data.wordCount >= 1 && data.wordCount <= 5000 &&
+        data.lineCount is number && data.lineCount >= 1 && data.lineCount <= 500 &&
+        data.normalizedHash is string && data.normalizedHash.size() >= 1 && data.normalizedHash.size() <= 64 &&
+        data.duplicateStatus in ['unik', 'mirip', 'duplikat'] &&
+        data.similarityScore is number && data.similarityScore >= 0 && data.similarityScore <= 100 &&
+        data.matchedPoemId is string && data.matchedPoemId.size() <= 128 &&
+        data.matchedTitle is string && data.matchedTitle.size() <= 140 &&
+        data.matchedAuthorName is string && data.matchedAuthorName.size() <= 100 &&
+        data.reviewStatus in ['menunggu', 'dinilai', 'revisi'] &&
+        data.curationStatus in ['masuk', 'kandidat', 'terpilih', 'ditolak'] &&
+        data.rubricDiksi is number && data.rubricDiksi >= 0 && data.rubricDiksi <= 25 &&
+        data.rubricTema is number && data.rubricTema >= 0 && data.rubricTema <= 25 &&
+        data.rubricKeaslian is number && data.rubricKeaslian >= 0 && data.rubricKeaslian <= 25 &&
+        data.rubricIrama is number && data.rubricIrama >= 0 && data.rubricIrama <= 25 &&
+        data.totalScore is number && data.totalScore >= 0 && data.totalScore <= 100 &&
+        data.teacherFeedback is string && data.teacherFeedback.size() <= 1500 &&
+        data.gradedByUid is string && data.gradedByUid.size() <= 128 &&
+        data.gradedByName is string && data.gradedByName.size() <= 100 &&
+        data.anthologySection is string && data.anthologySection.size() <= 80 &&
+        data.anthologyOrder is number && data.anthologyOrder >= 0 && data.anthologyOrder <= 10000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPoemFingerprint(data) {
+      return data.keys().hasAll(['poemId', 'schoolCode', 'authorUid', 'normalizedHash', 'lineHashes', 'shingleHashes', 'createdAt']) &&
+        data.keys().hasOnly(['poemId', 'schoolCode', 'authorUid', 'normalizedHash', 'lineHashes', 'shingleHashes', 'createdAt']) &&
+        isValidId(data.poemId) &&
+        data.schoolCode == 'SMPN1SUKOWONO' &&
+        isValidId(data.authorUid) &&
+        data.normalizedHash is string && data.normalizedHash.size() >= 1 && data.normalizedHash.size() <= 64 &&
+        data.lineHashes is list && data.lineHashes.size() <= 60 &&
+        (data.lineHashes.size() == 0 || data.lineHashes[0] is string) &&
+        data.shingleHashes is list && data.shingleHashes.size() <= 100 &&
+        (data.shingleHashes.size() == 0 || data.shingleHashes[0] is string) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAnthologySettings(data) {
+      return data.keys().hasAll([
+          'editionId', 'bookTitle', 'subtitle', 'academicYear', 'publisherName',
+          'forewordTitle', 'forewordText', 'forewordAuthor', 'submissionDeadline', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'editionId', 'bookTitle', 'subtitle', 'academicYear', 'publisherName',
+          'forewordTitle', 'forewordText', 'forewordAuthor', 'submissionDeadline', 'updatedBy', 'updatedAt'
+        ]) &&
+        isValidId(data.editionId) &&
+        data.bookTitle is string && data.bookTitle.size() >= 2 && data.bookTitle.size() <= 150 &&
+        data.subtitle is string && data.subtitle.size() <= 200 &&
+        data.academicYear is string && data.academicYear.size() <= 40 &&
+        data.publisherName is string && data.publisherName.size() <= 120 &&
+        data.forewordTitle is string && data.forewordTitle.size() <= 120 &&
+        data.forewordText is string && data.forewordText.size() <= 4000 &&
+        data.forewordAuthor is string && data.forewordAuthor.size() <= 120 &&
+        data.submissionDeadline is string && data.submissionDeadline.size() <= 40 &&
+        isValidId(data.updatedBy) &&
+        data.updatedAt is timestamp;
+    }
+
+    // Collection 1: /admins/{uid}
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) && isAdmin() && isValidAdminUser(incoming()) &&
+        incoming().uid == uid && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(uid) && isAdmin() && uid != request.auth.uid;
+    }
+
+    // Collection 2: /users/{uid} (Strict PII Isolation)
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) && isVerifiedUser() && isValidUserProfile(incoming()) &&
+        incoming().uid == uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (isOwner(uid) && incoming().role == 'siswa' && incoming().email == request.auth.token.email)
+        );
+      allow update: if isValidId(uid) && isVerifiedUser() && isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'classOrSubject', 'nipOrNis', 'updatedAt'])) ||
+          (isOwner(uid) && incoming().role == existing().role &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'classOrSubject', 'nipOrNis', 'updatedAt']))
+        );
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // Collection 3: /roster/{rosterId} (School participant roster without PII)
+    match /roster/{rosterId} {
+      allow get: if isValidId(rosterId) && (isAdmin() || isTeacher());
+      allow list: if isAdmin() || isTeacher();
+      allow create: if isValidId(rosterId) && isAdmin() && isValidRosterMember(incoming()) &&
+        incoming().rosterId == rosterId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(rosterId) && isAdmin() && isValidRosterMember(incoming()) &&
+        incoming().rosterId == existing().rosterId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'participantRole', 'classOrSubject', 'nipOrNis', 'updatedAt']);
+      allow delete: if isValidId(rosterId) && isAdmin();
+    }
+
+    // Collection 4: /poems/{poemId}
+    match /poems/{poemId} {
+      allow get: if isValidId(poemId) && isSignedIn() && (
+        isAdmin() || isTeacher() ||
+        existing().authorUid == request.auth.uid ||
+        existing().curationStatus == 'terpilih'
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() || isTeacher() ||
+        resource.data.authorUid == request.auth.uid ||
+        resource.data.curationStatus == 'terpilih'
+      );
+      allow create: if isValidId(poemId) && isVerifiedUser() && isValidPoem(incoming()) &&
+        incoming().poemId == poemId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (incoming().authorRole == 'siswa' || isTeacher() || isAdmin()) &&
+        (
+          (isAdmin() && incoming().authorUid is string) ||
+          (incoming().authorUid == request.auth.uid &&
+            incoming().reviewStatus == 'menunggu' &&
+            incoming().curationStatus == 'masuk' &&
+            incoming().rubricDiksi == 0 &&
+            incoming().rubricTema == 0 &&
+            incoming().rubricKeaslian == 0 &&
+            incoming().rubricIrama == 0 &&
+            incoming().totalScore == 0 &&
+            incoming().teacherFeedback == '' &&
+            incoming().gradedByUid == '' &&
+            incoming().gradedByName == '' &&
+            incoming().anthologySection == '' &&
+            incoming().anthologyOrder == 0)
+        );
+      allow update: if isValidId(poemId) && isVerifiedUser() && isValidPoem(incoming()) &&
+        incoming().poemId == existing().poemId &&
+        incoming().authorUid == existing().authorUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          // Action 1: Author edits own poem before anthology selection lock
+          (existing().authorUid == request.auth.uid &&
+            existing().curationStatus != 'terpilih' &&
+            incoming().authorRole == existing().authorRole &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'authorName', 'classOrSubject', 'rosterId', 'title', 'theme', 'content', 'authorNote',
+              'wordCount', 'lineCount', 'normalizedHash', 'duplicateStatus', 'similarityScore',
+              'matchedPoemId', 'matchedTitle', 'matchedAuthorName', 'updatedAt'
+            ])) ||
+          // Action 2: Teacher grades poem & verifies duplicate status
+          (isTeacher() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'reviewStatus', 'rubricDiksi', 'rubricTema', 'rubricKeaslian', 'rubricIrama',
+              'totalScore', 'teacherFeedback', 'gradedByUid', 'gradedByName',
+              'duplicateStatus', 'similarityScore', 'matchedPoemId', 'matchedTitle', 'matchedAuthorName', 'updatedAt'
+            ])) ||
+          // Action 3: Teacher curates anthology status
+          (isTeacher() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'curationStatus', 'anthologySection', 'anthologyOrder', 'updatedAt'
+            ]))
+        );
+      allow delete: if isValidId(poemId) && isVerifiedUser() && (
+        isAdmin() ||
+        (existing().authorUid == request.auth.uid && existing().curationStatus == 'masuk' && existing().reviewStatus == 'menunggu')
+      );
+    }
+
+    // Collection 5: /poem_fingerprints/{poemId} (Hashed non-readable fingerprints for duplicate checking)
+    match /poem_fingerprints/{poemId} {
+      allow get: if isValidId(poemId) && isSignedIn() && existing().schoolCode == 'SMPN1SUKOWONO';
+      allow list: if isSignedIn() && resource.data.schoolCode == 'SMPN1SUKOWONO';
+      allow create: if isValidId(poemId) && isVerifiedUser() && isValidPoemFingerprint(incoming()) &&
+        incoming().poemId == poemId &&
+        incoming().createdAt == request.time &&
+        (isAdmin() || incoming().authorUid == request.auth.uid) &&
+        existsAfter(/databases/$(database)/documents/poems/$(poemId));
+      allow update: if isValidId(poemId) && isVerifiedUser() && isValidPoemFingerprint(incoming()) &&
+        incoming().poemId == existing().poemId &&
+        incoming().authorUid == existing().authorUid &&
+        incoming().createdAt == existing().createdAt &&
+        (isAdmin() || existing().authorUid == request.auth.uid) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['normalizedHash', 'lineHashes', 'shingleHashes']);
+      allow delete: if isValidId(poemId) && isVerifiedUser() && (isAdmin() || existing().authorUid == request.auth.uid);
+    }
+
+    // Collection 6: /anthology_settings/{editionId}
+    match /anthology_settings/{editionId} {
+      allow get: if isValidId(editionId) && isSignedIn();
+      allow list: if isAdmin();
+      allow create: if isValidId(editionId) && isAdmin() && isValidAnthologySettings(incoming()) &&
+        incoming().editionId == editionId &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(editionId) && isAdmin() && isValidAnthologySettings(incoming()) &&
+        incoming().editionId == existing().editionId &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+  }
+}

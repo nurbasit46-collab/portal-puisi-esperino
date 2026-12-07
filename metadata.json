@@ -1,0 +1,6 @@
+{
+  "name": "Gema Pena SMPN 1 Sukowono",
+  "description": "Portal pengumpulan puisi siswa dan guru, deteksi duplikat otomatis, penilaian rubrik guru, pemantauan kelengkapan, dan kurasi buku antologi SMPN 1 Sukowono.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
