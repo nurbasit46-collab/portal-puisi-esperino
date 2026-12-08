@@ -28,11 +28,18 @@ export function SettingsAndRolesView() {
     isAdmin,
     usersList,
     anthologySettings,
+    ensureUsersLoaded,
     updateOwnProfile,
     updateUserProfileByAdmin,
     batchActivateTeachers,
     saveAnthologySettings,
   } = usePoetry();
+
+  useEffect(() => {
+    if (isAdmin) {
+      void ensureUsersLoaded();
+    }
+  }, [isAdmin, ensureUsersLoaded]);
 
   // Own profile form
   const [displayName, setDisplayName] = useState(profile?.displayName || '');

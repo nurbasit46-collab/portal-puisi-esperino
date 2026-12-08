@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   BookCheck,
@@ -31,8 +31,13 @@ export function OverviewDashboard({ onNavigate }: OverviewDashboardProps) {
     rosterCompliance,
     selectedAnthologyPoems,
     anthologySettings,
+    ensureRosterLoaded,
     seedSampleSchoolData,
   } = usePoetry();
+
+  useEffect(() => {
+    void ensureRosterLoaded();
+  }, [ensureRosterLoaded]);
 
   const [seeding, setSeeding] = useState(false);
   const [seedMessage, setSeedMessage] = useState<string | null>(null);

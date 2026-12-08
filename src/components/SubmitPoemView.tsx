@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { AlertTriangle, CheckCircle2, Edit3, FileSearch, Lock, Send, ShieldCheck } from 'lucide-react';
 import { usePoetry } from '../context/PoetryContext';
 import {
@@ -24,8 +24,15 @@ export function SubmitPoemView({ onSubmitted, onGoToPoems }: SubmitPoemViewProps
     fingerprints,
     poems,
     roster,
+    ensureRosterLoaded,
     submitPoem,
   } = usePoetry();
+
+  useEffect(() => {
+    if (isTeacher) {
+      void ensureRosterLoaded();
+    }
+  }, [isTeacher, ensureRosterLoaded]);
 
   const [authorRole, setAuthorRole] = useState<ParticipantRole>(
     profile?.role === 'guru' ? 'guru' : 'siswa'
@@ -57,9 +64,9 @@ export function SubmitPoemView({ onSubmitted, onGoToPoems }: SubmitPoemViewProps
   }, [content]);
 
   const liveDuplicateCheck = useMemo(() => {
-    if (content.trim().length < 20) return null;
+    if (!isTeacher || content.trim().length < 20) return null;
     return checkAgainstFingerprints(content, fingerprints, poems);
-  }, [content, fingerprints, poems]);
+  }, [isTeacher, content, fingerprints, poems]);
 
   const handleRosterSelect = (rosterId: string) => {
     setSelectedRosterId(rosterId);
@@ -440,7 +447,11 @@ export function SubmitPoemView({ onSubmitted, onGoToPoems }: SubmitPoemViewProps
               <span>Pemeriksa Keaslian Otomatis</span>
             </div>
 
-            {!liveDuplicateCheck ? (
+            {!isTeacher ? (
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Tuliskan karya puisi asli Anda. Setelah dikumpulkan, guru Bahasa Indonesia dan sistem sekolah akan memindai keaslian naskah terhadap arsip SMPN 1 Sukowono.
+              </p>
+            ) : !liveDuplicateCheck ? (
               <p className="text-xs text-slate-500 leading-relaxed">
                 Mulai mengetik isi puisi (minimal 20 karakter) untuk menjalankan pemindaian sidik jari naskah terhadap {fingerprints.length} puisi di arsip SMPN 1 Sukowono.
               </p>

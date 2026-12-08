@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -20,10 +21,10 @@ import {
   getDoc,
   getDocs,
   limit,
-  onSnapshot,
   query,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   where,
   writeBatch,
@@ -102,6 +103,7 @@ interface PoetryContextValue {
   user: User | null;
   profile: UserProfile | null;
   loadingData: boolean;
+  refreshing: boolean;
   authError: string | null;
   isAdmin: boolean;
   isTeacher: boolean;
@@ -114,6 +116,10 @@ interface PoetryContextValue {
   anthologySettings: AnthologySettings | null;
   signInWithGoogle: () => Promise<void>;
   logout: () => Promise<void>;
+  refreshData: () => Promise<void>;
+  ensureRosterLoaded: () => Promise<void>;
+  ensureUsersLoaded: () => Promise<void>;
+  ensureAnthologyLoaded: () => Promise<void>;
   updateOwnProfile: (data: { displayName: string; classOrSubject: string; nipOrNis: string }) => Promise<void>;
   submitPoem: (input: SubmitPoemInput) => Promise<PoemSubmission>;
   updateOwnPoem: (poemId: string, input: SubmitPoemInput) => Promise<void>;
@@ -149,20 +155,50 @@ function normalizeNameKey(name: string, classOrSubject: string): string {
     .trim()}`;
 }
 
+export function isQuotaExceededError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  const lower = msg.toLowerCase();
+  return lower.includes('quota exceeded') || lower.includes('resource-exhausted');
+}
+
+function sortPoemsList(list: PoemSubmission[]): PoemSubmission[] {
+  return [...list].sort((a, b) => {
+    const tA = a.createdAt && 'seconds' in a.createdAt ? a.createdAt.seconds : 0;
+    const tB = b.createdAt && 'seconds' in b.createdAt ? b.createdAt.seconds : 0;
+    return tB - tA;
+  });
+}
+
+function sortRosterList(list: RosterMember[]): RosterMember[] {
+  return [...list].sort((a, b) => {
+    if (a.participantRole !== b.participantRole) {
+      return a.participantRole === 'guru' ? -1 : 1;
+    }
+    if (a.classOrSubject !== b.classOrSubject) {
+      return a.classOrSubject.localeCompare(b.classOrSubject);
+    }
+    return a.fullName.localeCompare(b.fullName);
+  });
+}
+
 export function PoetryProvider({ children }: { children: ReactNode }) {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loadingData, setLoadingData] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [asyncError, setAsyncError] = useState<Error | null>(null);
 
   const [poems, setPoems] = useState<PoemSubmission[]>([]);
-  const [selectedAnthologyPoems, setSelectedAnthologyPoems] = useState<PoemSubmission[]>([]);
-  const [fingerprints, setFingerprints] = useState<PoemFingerprint[]>([]);
+  const [studentAnthologyPoems, setStudentAnthologyPoems] = useState<PoemSubmission[]>([]);
   const [roster, setRoster] = useState<RosterMember[]>([]);
   const [usersList, setUsersList] = useState<UserProfile[]>([]);
   const [anthologySettings, setAnthologySettings] = useState<AnthologySettings | null>(null);
+
+  const rosterLoadedRef = useRef(false);
+  const usersLoadedRef = useRef(false);
+  const anthologyLoadedRef = useRef(false);
 
   if (asyncError) {
     throw asyncError;
@@ -170,10 +206,11 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
 
   const isBootstrappedAdmin =
     Boolean(user?.emailVerified) && user?.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL;
-  const isAdmin = isBootstrappedAdmin || profile?.role === 'admin';
-  const isTeacher = isAdmin || profile?.role === 'guru';
+  const profileRole = profile?.role;
+  const isAdmin = isBootstrappedAdmin || profileRole === 'admin';
+  const isTeacher = isAdmin || profileRole === 'guru';
 
-  // Ensure user profile exists on sign-in
+  // Ensure user profile exists on sign-in (single getDoc, no live onSnapshot)
   const ensureUserProfile = useCallback(async (firebaseUser: User) => {
     const userPath = `users/${firebaseUser.uid}`;
     try {
@@ -206,10 +243,11 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
       };
 
       await setDoc(ref, newProfile);
-      const createdSnap = await getDoc(ref);
-      if (createdSnap.exists()) {
-        setProfile(createdSnap.data() as UserProfile);
-      }
+      setProfile({
+        ...newProfile,
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      });
     } catch (err) {
       try {
         handleFirestoreError(err, OperationType.WRITE, userPath);
@@ -222,14 +260,17 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       setUser(firebaseUser);
+      rosterLoadedRef.current = false;
+      usersLoadedRef.current = false;
+      anthologyLoadedRef.current = false;
+
       if (firebaseUser) {
         setLoadingData(true);
         await ensureUserProfile(firebaseUser);
       } else {
         setProfile(null);
         setPoems([]);
-        setSelectedAnthologyPoems([]);
-        setFingerprints([]);
+        setStudentAnthologyPoems([]);
         setRoster([]);
         setUsersList([]);
         setAnthologySettings(null);
@@ -239,199 +280,174 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
     return unsubscribe;
   }, [ensureUserProfile]);
 
-  // Subscribe to own user profile changes
+  // One-time anthology settings fetch per signed-in session
   useEffect(() => {
-    if (!authReady || !user) return;
-    const unsub = onSnapshot(
-      doc(db, 'users', user.uid),
-      (snap) => {
-        if (snap.exists()) {
-          setProfile(snap.data() as UserProfile);
-        }
-      },
-      (err) => {
-        try {
-          handleFirestoreError(err, OperationType.GET, `users/${user.uid}`);
-        } catch (wrapped) {
-          setAsyncError(wrapped as Error);
-        }
-      }
-    );
-    return unsub;
-  }, [authReady, user]);
+    const uid = user?.uid;
+    if (!authReady || !uid) return;
+    let cancelled = false;
 
-  // Subscribe to anthology settings
-  useEffect(() => {
-    if (!authReady || !user) return;
-    const unsub = onSnapshot(
-      doc(db, 'anthology_settings', DEFAULT_EDITION_ID),
-      (snap) => {
+    const loadSettings = async () => {
+      try {
+        const snap = await getDoc(doc(db, 'anthology_settings', DEFAULT_EDITION_ID));
+        if (cancelled) return;
         if (snap.exists()) {
           setAnthologySettings(snap.data() as AnthologySettings);
         } else {
           setAnthologySettings({
             ...DEFAULT_ANTHOLOGY_SETTINGS,
-            updatedBy: user.uid,
+            updatedBy: uid,
           });
         }
-      },
-      (err) => {
+      } catch (err) {
+        if (cancelled) return;
         try {
           handleFirestoreError(err, OperationType.GET, `anthology_settings/${DEFAULT_EDITION_ID}`);
         } catch (wrapped) {
           setAsyncError(wrapped as Error);
         }
       }
-    );
-    return unsub;
-  }, [authReady, user]);
+    };
 
-  // Subscribe to poem_fingerprints for automatic duplicate pre-checks
-  useEffect(() => {
-    if (!authReady || !user) return;
-    const fpQuery = query(
-      collection(db, 'poem_fingerprints'),
-      where('schoolCode', '==', 'SMPN1SUKOWONO'),
-      limit(2000)
-    );
-    const unsub = onSnapshot(
-      fpQuery,
-      (snap) => {
-        const list = snap.docs.map((d) => d.data() as PoemFingerprint);
-        setFingerprints(list);
-      },
-      (err) => {
-        try {
-          handleFirestoreError(err, OperationType.LIST, 'poem_fingerprints');
-        } catch (wrapped) {
-          setAsyncError(wrapped as Error);
-        }
-      }
-    );
-    return unsub;
-  }, [authReady, user]);
+    void loadSettings();
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, user?.uid]);
 
-  // Subscribe to poems based on verified role
-  useEffect(() => {
-    if (!authReady || !user || !profile) return;
-
-    const roleIsPrivileged = isBootstrappedAdmin || profile.role === 'admin' || profile.role === 'guru';
-
+  const fetchPoems = useCallback(async (uid: string, roleIsPrivileged: boolean) => {
     const poemsQuery = roleIsPrivileged
       ? query(collection(db, 'poems'), limit(2000))
-      : query(collection(db, 'poems'), where('authorUid', '==', user.uid), limit(200));
+      : query(collection(db, 'poems'), where('authorUid', '==', uid), limit(20));
 
-    const unsubPoems = onSnapshot(
-      poemsQuery,
-      (snap) => {
-        const list = snap.docs.map((d) => d.data() as PoemSubmission);
-        list.sort((a, b) => {
-          const tA = a.createdAt && 'seconds' in a.createdAt ? a.createdAt.seconds : 0;
-          const tB = b.createdAt && 'seconds' in b.createdAt ? b.createdAt.seconds : 0;
-          return tB - tA;
-        });
-        setPoems(list);
-        setLoadingData(false);
-      },
-      (err) => {
-        setLoadingData(false);
-        try {
-          handleFirestoreError(err, OperationType.LIST, 'poems');
-        } catch (wrapped) {
-          setAsyncError(wrapped as Error);
-        }
+    try {
+      const snap = await getDocs(poemsQuery);
+      const list = snap.docs.map((d) => d.data() as PoemSubmission);
+      setPoems(sortPoemsList(list));
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.LIST, 'poems');
+      } catch (wrapped) {
+        setAsyncError(wrapped as Error);
       }
-    );
-
-    // Selected anthology poems readable by all signed-in school members
-    const anthologyQuery = query(
-      collection(db, 'poems'),
-      where('curationStatus', '==', 'terpilih'),
-      limit(500)
-    );
-    const unsubAnthology = onSnapshot(
-      anthologyQuery,
-      (snap) => {
-        const list = snap.docs.map((d) => d.data() as PoemSubmission);
-        list.sort((a, b) => (a.anthologyOrder || 999) - (b.anthologyOrder || 999));
-        setSelectedAnthologyPoems(list);
-      },
-      (err) => {
-        try {
-          handleFirestoreError(err, OperationType.LIST, 'poems');
-        } catch (wrapped) {
-          setAsyncError(wrapped as Error);
-        }
-      }
-    );
-
-    return () => {
-      unsubPoems();
-      unsubAnthology();
-    };
-  }, [authReady, user, profile, isBootstrappedAdmin]);
-
-  // Subscribe to roster (for Admin & Guru)
-  useEffect(() => {
-    if (!authReady || !user || !profile) return;
-    if (!isBootstrappedAdmin && profile.role !== 'admin' && profile.role !== 'guru') {
-      setRoster([]);
-      return;
+    } finally {
+      setLoadingData(false);
     }
+  }, []);
 
-    const rosterQuery = query(collection(db, 'roster'), limit(2000));
-    const unsub = onSnapshot(
-      rosterQuery,
-      (snap) => {
-        const list = snap.docs.map((d) => d.data() as RosterMember);
-        list.sort((a, b) => {
-          if (a.participantRole !== b.participantRole) {
-            return a.participantRole === 'guru' ? -1 : 1;
-          }
-          if (a.classOrSubject !== b.classOrSubject) {
-            return a.classOrSubject.localeCompare(b.classOrSubject);
-          }
-          return a.fullName.localeCompare(b.fullName);
-        });
-        setRoster(list);
-      },
-      (err) => {
-        try {
-          handleFirestoreError(err, OperationType.LIST, 'roster');
-        } catch (wrapped) {
-          setAsyncError(wrapped as Error);
-        }
-      }
-    );
-    return unsub;
-  }, [authReady, user, profile, isBootstrappedAdmin]);
-
-  // Subscribe to users list (for Admin role management)
+  // Load poems once per user + role (primitive dependencies so profile edits do not refetch)
   useEffect(() => {
-    if (!authReady || !user || !profile) return;
-    if (!isBootstrappedAdmin && profile.role !== 'admin') {
-      setUsersList([]);
-      return;
-    }
+    const uid = user?.uid;
+    if (!authReady || !uid || !profileRole) return;
+    const roleIsPrivileged = isBootstrappedAdmin || profileRole === 'admin' || profileRole === 'guru';
+    void fetchPoems(uid, roleIsPrivileged);
+  }, [authReady, user?.uid, profileRole, isBootstrappedAdmin, fetchPoems]);
 
-    const usersQuery = query(collection(db, 'users'), limit(2000));
-    const unsub = onSnapshot(
-      usersQuery,
-      (snap) => {
-        const list = snap.docs.map((d) => d.data() as UserProfile);
-        list.sort((a, b) => a.displayName.localeCompare(b.displayName));
-        setUsersList(list);
-      },
-      (err) => {
-        try {
-          handleFirestoreError(err, OperationType.LIST, 'users');
-        } catch (wrapped) {
-          setAsyncError(wrapped as Error);
-        }
+  // Lazy loaders to avoid bulk reading roster/users/anthology unless that tab is opened
+  const ensureRosterLoaded = useCallback(async () => {
+    if (!authReady || !user || !isTeacher || rosterLoadedRef.current) return;
+    rosterLoadedRef.current = true;
+    try {
+      const snap = await getDocs(query(collection(db, 'roster'), limit(2000)));
+      const list = snap.docs.map((d) => d.data() as RosterMember);
+      setRoster(sortRosterList(list));
+    } catch (err) {
+      rosterLoadedRef.current = false;
+      try {
+        handleFirestoreError(err, OperationType.LIST, 'roster');
+      } catch (wrapped) {
+        setAsyncError(wrapped as Error);
       }
-    );
-    return unsub;
-  }, [authReady, user, profile, isBootstrappedAdmin]);
+    }
+  }, [authReady, user, isTeacher]);
+
+  const ensureUsersLoaded = useCallback(async () => {
+    if (!authReady || !user || !isAdmin || usersLoadedRef.current) return;
+    usersLoadedRef.current = true;
+    try {
+      const snap = await getDocs(query(collection(db, 'users'), limit(2000)));
+      const list = snap.docs.map((d) => d.data() as UserProfile);
+      list.sort((a, b) => a.displayName.localeCompare(b.displayName));
+      setUsersList(list);
+    } catch (err) {
+      usersLoadedRef.current = false;
+      try {
+        handleFirestoreError(err, OperationType.LIST, 'users');
+      } catch (wrapped) {
+        setAsyncError(wrapped as Error);
+      }
+    }
+  }, [authReady, user, isAdmin]);
+
+  const ensureAnthologyLoaded = useCallback(async () => {
+    if (!authReady || !user || isTeacher || anthologyLoadedRef.current) return;
+    anthologyLoadedRef.current = true;
+    try {
+      const anthologyQuery = query(
+        collection(db, 'poems'),
+        where('curationStatus', '==', 'terpilih'),
+        limit(500)
+      );
+      const snap = await getDocs(anthologyQuery);
+      const list = snap.docs.map((d) => d.data() as PoemSubmission);
+      list.sort((a, b) => (a.anthologyOrder || 999) - (b.anthologyOrder || 999));
+      setStudentAnthologyPoems(list);
+    } catch (err) {
+      anthologyLoadedRef.current = false;
+      try {
+        handleFirestoreError(err, OperationType.LIST, 'poems');
+      } catch (wrapped) {
+        setAsyncError(wrapped as Error);
+      }
+    }
+  }, [authReady, user, isTeacher]);
+
+  const refreshData = useCallback(async () => {
+    if (!user) return;
+    setRefreshing(true);
+    try {
+      await fetchPoems(user.uid, isTeacher);
+      if (isTeacher && rosterLoadedRef.current) {
+        rosterLoadedRef.current = false;
+        await ensureRosterLoaded();
+      }
+      if (isAdmin && usersLoadedRef.current) {
+        usersLoadedRef.current = false;
+        await ensureUsersLoaded();
+      }
+      if (!isTeacher && anthologyLoadedRef.current) {
+        anthologyLoadedRef.current = false;
+        await ensureAnthologyLoaded();
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }, [user, isTeacher, isAdmin, fetchPoems, ensureRosterLoaded, ensureUsersLoaded, ensureAnthologyLoaded]);
+
+  // Derive anthology list in-memory for teachers (0 extra reads); students use lazy-loaded list
+  const selectedAnthologyPoems = useMemo(() => {
+    if (isTeacher) {
+      return poems
+        .filter((p) => p.curationStatus === 'terpilih')
+        .sort((a, b) => (a.anthologyOrder || 999) - (b.anthologyOrder || 999));
+    }
+    return studentAnthologyPoems;
+  }, [isTeacher, poems, studentAnthologyPoems]);
+
+  // Derive fingerprints in-memory from loaded poems (eliminates 400-doc listener per student!)
+  const fingerprints = useMemo<PoemFingerprint[]>(() => {
+    if (!isTeacher) return [];
+    return poems.map((p) => {
+      const fp = extractPoemFingerprint(p.content);
+      return {
+        poemId: p.poemId,
+        schoolCode: 'SMPN1SUKOWONO',
+        authorUid: p.authorUid,
+        normalizedHash: fp.normalizedHash,
+        lineHashes: fp.lineHashes,
+        shingleHashes: fp.shingleHashes,
+      };
+    });
+  }, [isTeacher, poems]);
 
   // Compute live compliance between roster and poems
   const rosterCompliance = useMemo<RosterComplianceItem[]>(() => {
@@ -476,16 +492,28 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
     async (data: { displayName: string; classOrSubject: string; nipOrNis: string }) => {
       if (!user) return;
       const cleanName = data.displayName.trim().slice(0, BLUEPRINT_LIMITS.displayNameMax);
+      const cleanClass = data.classOrSubject.trim().slice(0, BLUEPRINT_LIMITS.classOrSubjectMax);
+      const cleanNip = data.nipOrNis.trim().slice(0, BLUEPRINT_LIMITS.nipOrNisMax);
       if (cleanName.length < BLUEPRINT_LIMITS.displayNameMin) {
         throw new Error('Nama minimal 2 karakter.');
       }
       try {
         await updateDoc(doc(db, 'users', user.uid), {
           displayName: cleanName,
-          classOrSubject: data.classOrSubject.trim().slice(0, BLUEPRINT_LIMITS.classOrSubjectMax),
-          nipOrNis: data.nipOrNis.trim().slice(0, BLUEPRINT_LIMITS.nipOrNisMax),
+          classOrSubject: cleanClass,
+          nipOrNis: cleanNip,
           updatedAt: serverTimestamp(),
         });
+        setProfile((prev) =>
+          prev
+            ? {
+                ...prev,
+                displayName: cleanName,
+                classOrSubject: cleanClass,
+                nipOrNis: cleanNip,
+              }
+            : prev
+        );
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `users/${user.uid}`);
       }
@@ -508,26 +536,23 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
       if (content.length < BLUEPRINT_LIMITS.contentMin) throw new Error('Isi puisi minimal 10 karakter.');
       if (authorName.length < BLUEPRINT_LIMITS.displayNameMin) throw new Error('Nama penulis minimal 2 karakter.');
 
-      if (!isTeacher) {
-        const alreadyInState = poems.some((p) => p.authorUid === user.uid);
-        if (alreadyInState) {
-          throw new Error(
-            'Anda sudah mengumpulkan 1 puisi. Setiap siswa hanya diperbolehkan mengirim 1 puisi. Gunakan menu Riwayat & Nilai jika ingin mengedit naskah Anda.'
-          );
-        }
-        const existingSnap = await getDocs(
-          query(collection(db, 'poems'), where('authorUid', '==', user.uid), limit(1))
+      if (!isTeacher && poems.some((p) => p.authorUid === user.uid)) {
+        throw new Error(
+          'Anda sudah mengumpulkan 1 puisi. Setiap siswa hanya diperbolehkan mengirim 1 puisi. Gunakan menu Riwayat & Nilai jika ingin mengedit naskah Anda.'
         );
-        if (!existingSnap.empty) {
-          throw new Error(
-            'Anda sudah mengumpulkan 1 puisi. Setiap siswa hanya diperbolehkan mengirim 1 puisi. Gunakan menu Riwayat & Nilai jika ingin mengedit naskah Anda.'
-          );
-        }
       }
 
       const poemId = isTeacher ? makeCleanId('poem') : `poem_${user.uid}`;
       const fp = extractPoemFingerprint(content);
-      const dupCheck = checkAgainstFingerprints(content, fingerprints, poems);
+      const dupCheck = isTeacher
+        ? checkAgainstFingerprints(content, fingerprints, poems)
+        : {
+            duplicateStatus: 'unik' as DuplicateStatus,
+            similarityScore: 0,
+            matchedPoemId: '',
+            matchedTitle: '',
+            matchedAuthorName: '',
+          };
 
       const safeAuthorRole: ParticipantRole =
         isTeacher && input.authorRole === 'guru' ? 'guru' : 'siswa';
@@ -583,8 +608,19 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
 
       try {
         await batch.commit();
-        return payload;
+        const savedPayload: PoemSubmission = {
+          ...payload,
+          createdAt: Timestamp.now(),
+          updatedAt: Timestamp.now(),
+        };
+        setPoems((prev) => sortPoemsList([savedPayload, ...prev.filter((p) => p.poemId !== poemId)]));
+        return savedPayload;
       } catch (err) {
+        if (isQuotaExceededError(err)) {
+          throw new Error(
+            'Kuota harian gratis database sedang penuh. Kuota akan otomatis terisi ulang pukul 15.00 WIB (00.00 waktu Pasifik) atau admin dapat meningkatkan kuota di Firebase Console.'
+          );
+        }
         handleFirestoreError(err, OperationType.WRITE, `poems/${poemId}`);
       }
     },
@@ -603,7 +639,15 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
       const authorNote = input.authorNote.trim().slice(0, BLUEPRINT_LIMITS.authorNoteMax);
 
       const fp = extractPoemFingerprint(content);
-      const dupCheck = checkAgainstFingerprints(content, fingerprints, poems, poemId);
+      const dupCheck = isTeacher
+        ? checkAgainstFingerprints(content, fingerprints, poems, poemId)
+        : {
+            duplicateStatus: 'unik' as DuplicateStatus,
+            similarityScore: 0,
+            matchedPoemId: '',
+            matchedTitle: '',
+            matchedAuthorName: '',
+          };
 
       const batch = writeBatch(db);
       batch.update(doc(db, 'poems', poemId), {
@@ -632,11 +676,34 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
 
       try {
         await batch.commit();
+        setPoems((prev) =>
+          prev.map((p) =>
+            p.poemId === poemId
+              ? {
+                  ...p,
+                  authorName,
+                  classOrSubject,
+                  title,
+                  theme,
+                  content,
+                  authorNote,
+                  wordCount: fp.wordCount,
+                  lineCount: fp.lineCount,
+                  normalizedHash: fp.normalizedHash,
+                  duplicateStatus: dupCheck.duplicateStatus,
+                  similarityScore: dupCheck.similarityScore,
+                  matchedPoemId: dupCheck.matchedPoemId,
+                  matchedTitle: dupCheck.matchedTitle,
+                  matchedAuthorName: dupCheck.matchedAuthorName,
+                }
+              : p
+          )
+        );
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `poems/${poemId}`);
       }
     },
-    [user, fingerprints, poems]
+    [user, fingerprints, poems, isTeacher]
   );
 
   const deletePoem = useCallback(async (poemId: string) => {
@@ -645,6 +712,7 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
     batch.delete(doc(db, 'poem_fingerprints', poemId));
     try {
       await batch.commit();
+      setPoems((prev) => prev.filter((p) => p.poemId !== poemId));
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `poems/${poemId}`);
     }
@@ -658,6 +726,8 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
       const keaslian = Math.max(0, Math.min(25, Math.round(input.rubricKeaslian)));
       const irama = Math.max(0, Math.min(25, Math.round(input.rubricIrama)));
       const totalScore = diksi + tema + keaslian + irama;
+      const teacherFeedback = input.teacherFeedback.trim().slice(0, BLUEPRINT_LIMITS.teacherFeedbackMax);
+      const gradedByName = profile.displayName.slice(0, BLUEPRINT_LIMITS.displayNameMax);
 
       const updatePayload: Record<string, unknown> = {
         reviewStatus: input.reviewStatus,
@@ -666,9 +736,9 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
         rubricKeaslian: keaslian,
         rubricIrama: irama,
         totalScore,
-        teacherFeedback: input.teacherFeedback.trim().slice(0, BLUEPRINT_LIMITS.teacherFeedbackMax),
+        teacherFeedback,
         gradedByUid: user.uid,
-        gradedByName: profile.displayName.slice(0, BLUEPRINT_LIMITS.displayNameMax),
+        gradedByName,
         updatedAt: serverTimestamp(),
       };
 
@@ -678,6 +748,25 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
 
       try {
         await updateDoc(doc(db, 'poems', input.poemId), updatePayload);
+        setPoems((prev) =>
+          prev.map((p) =>
+            p.poemId === input.poemId
+              ? {
+                  ...p,
+                  reviewStatus: input.reviewStatus,
+                  rubricDiksi: diksi,
+                  rubricTema: tema,
+                  rubricKeaslian: keaslian,
+                  rubricIrama: irama,
+                  totalScore,
+                  teacherFeedback,
+                  gradedByUid: user.uid,
+                  gradedByName,
+                  duplicateStatus: input.duplicateStatus ?? p.duplicateStatus,
+                }
+              : p
+          )
+        );
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `poems/${input.poemId}`);
       }
@@ -686,13 +775,27 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
   );
 
   const curatePoem = useCallback(async (input: CuratePoemInput) => {
+    const anthologySection = input.anthologySection.trim().slice(0, BLUEPRINT_LIMITS.anthologySectionMax);
+    const anthologyOrder = Math.max(0, Math.min(10000, Math.round(input.anthologyOrder)));
     try {
       await updateDoc(doc(db, 'poems', input.poemId), {
         curationStatus: input.curationStatus,
-        anthologySection: input.anthologySection.trim().slice(0, BLUEPRINT_LIMITS.anthologySectionMax),
-        anthologyOrder: Math.max(0, Math.min(10000, Math.round(input.anthologyOrder))),
+        anthologySection,
+        anthologyOrder,
         updatedAt: serverTimestamp(),
       });
+      setPoems((prev) =>
+        prev.map((p) =>
+          p.poemId === input.poemId
+            ? {
+                ...p,
+                curationStatus: input.curationStatus,
+                anthologySection,
+                anthologyOrder,
+              }
+            : p
+        )
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `poems/${input.poemId}`);
     }
@@ -705,6 +808,9 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
           duplicateStatus: status,
           updatedAt: serverTimestamp(),
         });
+        setPoems((prev) =>
+          prev.map((p) => (p.poemId === poemId ? { ...p, duplicateStatus: status } : p))
+        );
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `poems/${poemId}`);
       }
@@ -716,17 +822,21 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
     async (input: RosterInput) => {
       if (!user) throw new Error('Anda belum masuk.');
       const rosterId = makeCleanId(input.participantRole);
+      const memberDoc: RosterMember = {
+        rosterId,
+        fullName: input.fullName.trim().slice(0, BLUEPRINT_LIMITS.displayNameMax),
+        participantRole: input.participantRole,
+        classOrSubject: input.classOrSubject.trim().slice(0, BLUEPRINT_LIMITS.classOrSubjectMax),
+        nipOrNis: input.nipOrNis.trim().slice(0, BLUEPRINT_LIMITS.nipOrNisMax),
+        createdBy: user.uid,
+      };
       try {
         await setDoc(doc(db, 'roster', rosterId), {
-          rosterId,
-          fullName: input.fullName.trim().slice(0, BLUEPRINT_LIMITS.displayNameMax),
-          participantRole: input.participantRole,
-          classOrSubject: input.classOrSubject.trim().slice(0, BLUEPRINT_LIMITS.classOrSubjectMax),
-          nipOrNis: input.nipOrNis.trim().slice(0, BLUEPRINT_LIMITS.nipOrNisMax),
-          createdBy: user.uid,
+          ...memberDoc,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+        setRoster((prev) => sortRosterList([...prev, memberDoc]));
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, `roster/${rosterId}`);
       }
@@ -743,25 +853,31 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
       if (validItems.length === 0) return 0;
 
       const chunkSize = 400;
+      const inserted: RosterMember[] = [];
       try {
         for (let offset = 0; offset < validItems.length; offset += chunkSize) {
           const slice = validItems.slice(offset, offset + chunkSize);
           const batch = writeBatch(db);
           slice.forEach((item, idx) => {
             const rosterId = makeCleanId(`${item.participantRole}-${offset + idx}`);
-            batch.set(doc(db, 'roster', rosterId), {
+            const memberDoc: RosterMember = {
               rosterId,
               fullName: item.fullName.trim().slice(0, BLUEPRINT_LIMITS.displayNameMax),
               participantRole: item.participantRole,
               classOrSubject: item.classOrSubject.trim().slice(0, BLUEPRINT_LIMITS.classOrSubjectMax),
               nipOrNis: item.nipOrNis.trim().slice(0, BLUEPRINT_LIMITS.nipOrNisMax),
               createdBy: user.uid,
+            };
+            inserted.push(memberDoc);
+            batch.set(doc(db, 'roster', rosterId), {
+              ...memberDoc,
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             });
           });
           await batch.commit();
         }
+        setRoster((prev) => sortRosterList([...prev, ...inserted]));
         return validItems.length;
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, 'roster');
@@ -773,6 +889,7 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
   const deleteRosterMember = useCallback(async (rosterId: string) => {
     try {
       await deleteDoc(doc(db, 'roster', rosterId));
+      setRoster((prev) => prev.filter((r) => r.rosterId !== rosterId));
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `roster/${rosterId}`);
     }
@@ -784,6 +901,7 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
         role,
         updatedAt: serverTimestamp(),
       });
+      setUsersList((prev) => prev.map((u) => (u.uid === uid ? { ...u, role } : u)));
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
     }
@@ -797,31 +915,42 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
       const payload: Record<string, unknown> = {
         updatedAt: serverTimestamp(),
       };
+      const localUpdates: Partial<UserProfile> = {};
+
       if (updates.role !== undefined) {
         payload.role = updates.role;
+        localUpdates.role = updates.role;
       }
       if (updates.classOrSubject !== undefined) {
-        payload.classOrSubject = updates.classOrSubject
-          .trim()
-          .slice(0, BLUEPRINT_LIMITS.classOrSubjectMax);
+        const cleanClass = updates.classOrSubject.trim().slice(0, BLUEPRINT_LIMITS.classOrSubjectMax);
+        payload.classOrSubject = cleanClass;
+        localUpdates.classOrSubject = cleanClass;
       }
       if (updates.displayName !== undefined) {
         const cleanName = updates.displayName.trim().slice(0, BLUEPRINT_LIMITS.displayNameMax);
         if (cleanName.length >= BLUEPRINT_LIMITS.displayNameMin) {
           payload.displayName = cleanName;
+          localUpdates.displayName = cleanName;
         }
       }
       try {
         await updateDoc(doc(db, 'users', uid), payload);
+        setUsersList((prev) =>
+          prev.map((u) => (u.uid === uid ? { ...u, ...localUpdates } : u))
+        );
+        if (user?.uid === uid) {
+          setProfile((prev) => (prev ? { ...prev, ...localUpdates } : prev));
+        }
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
       }
     },
-    []
+    [user?.uid]
   );
 
   const batchActivateTeachers = useCallback(async (uids: string[]): Promise<number> => {
     if (uids.length === 0) return 0;
+    const uidSet = new Set(uids);
     const chunkSize = 400;
     try {
       for (let offset = 0; offset < uids.length; offset += chunkSize) {
@@ -835,6 +964,9 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
         });
         await batch.commit();
       }
+      setUsersList((prev) =>
+        prev.map((u) => (uidSet.has(u.uid) ? { ...u, role: 'guru' } : u))
+      );
       return uids.length;
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, 'users');
@@ -844,20 +976,24 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
   const saveAnthologySettings = useCallback(
     async (settings: Omit<AnthologySettings, 'editionId' | 'updatedBy' | 'updatedAt'>) => {
       if (!user) throw new Error('Anda belum masuk.');
+      const nextSettings: AnthologySettings = {
+        editionId: DEFAULT_EDITION_ID,
+        bookTitle: settings.bookTitle.trim().slice(0, BLUEPRINT_LIMITS.bookTitleMax),
+        subtitle: settings.subtitle.trim().slice(0, BLUEPRINT_LIMITS.subtitleMax),
+        academicYear: settings.academicYear.trim().slice(0, BLUEPRINT_LIMITS.academicYearMax),
+        publisherName: settings.publisherName.trim().slice(0, BLUEPRINT_LIMITS.publisherNameMax),
+        forewordTitle: settings.forewordTitle.trim().slice(0, BLUEPRINT_LIMITS.forewordTitleMax),
+        forewordText: settings.forewordText.trim().slice(0, BLUEPRINT_LIMITS.forewordTextMax),
+        forewordAuthor: settings.forewordAuthor.trim().slice(0, BLUEPRINT_LIMITS.forewordAuthorMax),
+        submissionDeadline: settings.submissionDeadline.trim().slice(0, BLUEPRINT_LIMITS.deadlineMax),
+        updatedBy: user.uid,
+      };
       try {
         await setDoc(doc(db, 'anthology_settings', DEFAULT_EDITION_ID), {
-          editionId: DEFAULT_EDITION_ID,
-          bookTitle: settings.bookTitle.trim().slice(0, BLUEPRINT_LIMITS.bookTitleMax),
-          subtitle: settings.subtitle.trim().slice(0, BLUEPRINT_LIMITS.subtitleMax),
-          academicYear: settings.academicYear.trim().slice(0, BLUEPRINT_LIMITS.academicYearMax),
-          publisherName: settings.publisherName.trim().slice(0, BLUEPRINT_LIMITS.publisherNameMax),
-          forewordTitle: settings.forewordTitle.trim().slice(0, BLUEPRINT_LIMITS.forewordTitleMax),
-          forewordText: settings.forewordText.trim().slice(0, BLUEPRINT_LIMITS.forewordTextMax),
-          forewordAuthor: settings.forewordAuthor.trim().slice(0, BLUEPRINT_LIMITS.forewordAuthorMax),
-          submissionDeadline: settings.submissionDeadline.trim().slice(0, BLUEPRINT_LIMITS.deadlineMax),
-          updatedBy: user.uid,
+          ...nextSettings,
           updatedAt: serverTimestamp(),
         });
+        setAnthologySettings(nextSettings);
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, `anthology_settings/${DEFAULT_EDITION_ID}`);
       }
@@ -880,8 +1016,14 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
       };
     });
 
-    const batch = writeBatch(db);
-    let updatedCount = 0;
+    const updates: {
+      poemId: string;
+      duplicateStatus: DuplicateStatus;
+      similarityScore: number;
+      matchedPoemId: string;
+      matchedTitle: string;
+      matchedAuthorName: string;
+    }[] = [];
 
     for (const poem of poems) {
       const res = checkAgainstFingerprints(poem.content, allFingerprints, poems, poem.poemId);
@@ -890,42 +1032,68 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
         res.similarityScore !== poem.similarityScore ||
         res.matchedPoemId !== poem.matchedPoemId
       ) {
-        batch.update(doc(db, 'poems', poem.poemId), {
+        updates.push({
+          poemId: poem.poemId,
           duplicateStatus: res.duplicateStatus,
           similarityScore: res.similarityScore,
           matchedPoemId: res.matchedPoemId,
           matchedTitle: res.matchedTitle,
           matchedAuthorName: res.matchedAuthorName,
-          updatedAt: serverTimestamp(),
         });
-        updatedCount += 1;
       }
     }
 
-    if (updatedCount > 0) {
+    if (updates.length > 0) {
+      const chunkSize = 400;
       try {
-        await batch.commit();
+        for (let offset = 0; offset < updates.length; offset += chunkSize) {
+          const slice = updates.slice(offset, offset + chunkSize);
+          const batch = writeBatch(db);
+          for (const upd of slice) {
+            batch.update(doc(db, 'poems', upd.poemId), {
+              duplicateStatus: upd.duplicateStatus,
+              similarityScore: upd.similarityScore,
+              matchedPoemId: upd.matchedPoemId,
+              matchedTitle: upd.matchedTitle,
+              matchedAuthorName: upd.matchedAuthorName,
+              updatedAt: serverTimestamp(),
+            });
+          }
+          await batch.commit();
+        }
+        const updateMap = new Map(updates.map((u) => [u.poemId, u]));
+        setPoems((prev) =>
+          prev.map((p) => {
+            const u = updateMap.get(p.poemId);
+            return u ? { ...p, ...u } : p;
+          })
+        );
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, 'poems');
       }
     }
-    return updatedCount;
+    return updates.length;
   }, [isTeacher, poems]);
 
   const seedSampleSchoolData = useCallback(async () => {
     if (!user || !isAdmin) throw new Error('Hanya Admin yang dapat memuat data contoh.');
     const batch = writeBatch(db);
 
-    batch.set(doc(db, 'anthology_settings', DEFAULT_EDITION_ID), {
+    const nextSettings: AnthologySettings = {
       ...DEFAULT_ANTHOLOGY_SETTINGS,
       updatedBy: user.uid,
+    };
+    batch.set(doc(db, 'anthology_settings', DEFAULT_EDITION_ID), {
+      ...nextSettings,
       updatedAt: serverTimestamp(),
     });
 
+    const seededRoster: RosterMember[] = [];
     for (const member of SAMPLE_ROSTER) {
+      const m: RosterMember = { ...member, createdBy: user.uid };
+      seededRoster.push(m);
       batch.set(doc(db, 'roster', member.rosterId), {
-        ...member,
-        createdBy: user.uid,
+        ...m,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -997,16 +1165,20 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
 
     try {
       await batch.commit();
+      setAnthologySettings(nextSettings);
+      setRoster((prev) => sortRosterList([...prev, ...seededRoster]));
+      setPoems((prev) => sortPoemsList([...tempPoems, ...prev]));
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, 'sample_seed');
     }
-  }, [user, isAdmin, profile]);
+  }, [user, isAdmin, profile?.displayName]);
 
   const value: PoetryContextValue = {
     authReady,
     user,
     profile,
     loadingData,
+    refreshing,
     authError,
     isAdmin,
     isTeacher,
@@ -1019,6 +1191,10 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
     anthologySettings,
     signInWithGoogle,
     logout,
+    refreshData,
+    ensureRosterLoaded,
+    ensureUsersLoaded,
+    ensureAnthologyLoaded,
     updateOwnProfile,
     submitPoem,
     updateOwnPoem,

@@ -7,6 +7,7 @@ import {
   LogOut,
   Menu,
   PenTool,
+  RefreshCw,
   Settings,
   Users,
   X,
@@ -24,7 +25,18 @@ import { SubmitPoemView } from './components/SubmitPoemView';
 import { PoetryProvider, usePoetry } from './context/PoetryContext';
 
 function PortalWorkspace() {
-  const { authReady, user, profile, loadingData, isAdmin, isTeacher, poems, logout } = usePoetry();
+  const {
+    authReady,
+    user,
+    profile,
+    loadingData,
+    refreshing,
+    isAdmin,
+    isTeacher,
+    poems,
+    refreshData,
+    logout,
+  } = usePoetry();
   const [activeTab, setActiveTab] = useState<NavTab>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -215,10 +227,20 @@ function PortalWorkspace() {
             </p>
           </div>
 
-          <div className="flex items-center gap-4 shrink-0">
+          <div className="flex items-center gap-3 shrink-0">
             <span className="hidden sm:inline text-xs text-slate-500">
               {profile?.displayName || user.email} · {roleLabel}
             </span>
+            <button
+              type="button"
+              onClick={() => void refreshData()}
+              disabled={refreshing}
+              title="Muat ulang data terbaru dari server"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">{refreshing ? 'Memuat...' : 'Perbarui'}</span>
+            </button>
             <button
               type="button"
               onClick={() => handleSelectTab(studentAlreadySubmitted ? 'poems' : 'submit')}

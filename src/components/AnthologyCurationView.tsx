@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   CheckCircle2,
@@ -21,8 +21,15 @@ export function AnthologyCurationView() {
     poems,
     selectedAnthologyPoems,
     anthologySettings,
+    ensureAnthologyLoaded,
     curatePoem,
   } = usePoetry();
+
+  useEffect(() => {
+    if (!isTeacher) {
+      void ensureAnthologyLoaded();
+    }
+  }, [isTeacher, ensureAnthologyLoaded]);
 
   const [tab, setTab] = useState<'curation' | 'preview'>(isTeacher ? 'curation' : 'preview');
   const [roleFilter, setRoleFilter] = useState<'semua' | 'guru' | 'siswa'>('semua');

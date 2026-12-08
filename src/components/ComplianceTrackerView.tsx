@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   CheckCircle2,
   Clock,
@@ -20,10 +20,15 @@ export function ComplianceTrackerView() {
   const {
     isAdmin,
     rosterCompliance,
+    ensureRosterLoaded,
     addRosterMember,
     importRosterBatch,
     deleteRosterMember,
   } = usePoetry();
+
+  useEffect(() => {
+    void ensureRosterLoaded();
+  }, [ensureRosterLoaded]);
 
   const [roleFilter, setRoleFilter] = useState<'semua' | 'siswa' | 'guru'>('semua');
   const [statusFilter, setStatusFilter] = useState<'semua' | 'sudah' | 'belum'>('semua');
