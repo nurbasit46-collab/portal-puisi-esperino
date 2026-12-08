@@ -3,10 +3,12 @@ import {
   CheckCircle2,
   Clock,
   Download,
+  Link2,
   Plus,
   Search,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { usePoetry } from '../context/PoetryContext';
 import {
@@ -14,16 +16,19 @@ import {
   STUDENT_CLASSES,
   TEACHER_SUBJECTS,
   type ParticipantRole,
+  type RosterMember,
 } from '../types/poetry';
 
 export function ComplianceTrackerView() {
   const {
     isAdmin,
+    poems,
     rosterCompliance,
     ensureRosterLoaded,
     addRosterMember,
     importRosterBatch,
     deleteRosterMember,
+    linkPoemToRoster,
   } = usePoetry();
 
   useEffect(() => {
@@ -34,6 +39,10 @@ export function ComplianceTrackerView() {
   const [statusFilter, setStatusFilter] = useState<'semua' | 'sudah' | 'belum'>('semua');
   const [classFilter, setClassFilter] = useState<string>('semua');
   const [searchTerm, setSearchTerm] = useState('');
+  const [linkingMember, setLinkingMember] = useState<RosterMember | null>(null);
+  const [linkSearch, setLinkSearch] = useState('');
+  const [linkingSavingId, setLinkingSavingId] = useState<string | null>(null);
+  const [linkNotice, setLinkNotice] = useState<string | null>(null);
 
   // Add single roster form
   const [showAddForm, setShowAddForm] = useState(false);
@@ -69,6 +78,62 @@ export function ComplianceTrackerView() {
       return true;
     });
   }, [rosterCompliance, roleFilter, statusFilter, classFilter, searchTerm]);
+
+  const matchedPoemIds = useMemo(() => {
+    const ids = new Set<string>();
+    rosterCompliance.forEach((item) => {
+      item.poems.forEach((p) => ids.add(p.poemId));
+    });
+    return ids;
+  }, [rosterCompliance]);
+
+  const unlinkedPoems = useMemo(
+    () => poems.filter((p) => !matchedPoemIds.has(p.poemId)),
+    [poems, matchedPoemIds]
+  );
+
+  const linkCandidates = useMemo(() => {
+    if (!linkingMember) return [];
+    const q = linkSearch.toLowerCase().trim();
+    const targetCls = linkingMember.classOrSubject.toLowerCase().trim();
+    const list = poems.filter((p) => {
+      if (q) {
+        const hay = `${p.title} ${p.authorName} ${p.classOrSubject}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    // Sort unlinked poems & matching class first for instant discovery
+    return [...list].sort((a, b) => {
+      const aUnlinked = !matchedPoemIds.has(a.poemId) ? 0 : 1;
+      const bUnlinked = !matchedPoemIds.has(b.poemId) ? 0 : 1;
+      if (aUnlinked !== bUnlinked) return aUnlinked - bUnlinked;
+      const aSameClass = a.classOrSubject.toLowerCase().trim() === targetCls ? 0 : 1;
+      const bSameClass = b.classOrSubject.toLowerCase().trim() === targetCls ? 0 : 1;
+      return aSameClass - bSameClass;
+    });
+  }, [linkingMember, linkSearch, poems, matchedPoemIds]);
+
+  const handleConfirmLinkPoem = async (poemId: string) => {
+    if (!linkingMember) return;
+    setLinkingSavingId(poemId);
+    setLinkNotice(null);
+    try {
+      await linkPoemToRoster(poemId, {
+        rosterId: linkingMember.rosterId,
+        authorName: linkingMember.fullName,
+        classOrSubject: linkingMember.classOrSubject,
+        authorRole: linkingMember.participantRole,
+      });
+      setLinkNotice(
+        `Puisi berhasil dihubungkan ke "${linkingMember.fullName}" (${linkingMember.classOrSubject}).`
+      );
+      setLinkingMember(null);
+      setLinkSearch('');
+    } finally {
+      setLinkingSavingId(null);
+    }
+  };
 
   const totalStudents = rosterCompliance.filter((r) => r.member.participantRole === 'siswa');
   const doneStudents = totalStudents.filter((r) => r.submitted).length;
@@ -431,6 +496,97 @@ export function ComplianceTrackerView() {
         </div>
       </div>
 
+      {unlinkedPoems.length > 0 && (
+        <div className="p-3.5 rounded-xl border border-blue-200 bg-blue-50 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs text-blue-950 leading-relaxed">
+            Terdapat <strong>{unlinkedPoems.length} puisi masuk</strong> yang nama akun Google / kelas pengirimnya belum cocok dengan data peserta (sehingga peserta terkait masih berstatus <em>Belum Mengumpulkan</em>). Klik <strong>Tautkan Puisi</strong> pada baris peserta yang belum mengumpulkan untuk menghubungkannya.
+          </p>
+        </div>
+      )}
+
+      {linkNotice && (
+        <div className="p-3 rounded-lg border border-emerald-200 bg-emerald-50 text-xs text-emerald-900 flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+          <span>{linkNotice}</span>
+        </div>
+      )}
+
+      {linkingMember && (
+        <div className="bg-white border border-blue-300 rounded-xl p-5 space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">
+                Hubungkan Puisi ke: {linkingMember.fullName} ({linkingMember.classOrSubject})
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Pilih karya puisi yang dikirim anak tersebut (misal lewat nama akun Google lain). Nama penulis &amp; kelas pada puisi akan disesuaikan dengan data peserta ini.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setLinkingMember(null);
+                setLinkSearch('');
+              }}
+              className="p-1.5 text-slate-400 hover:text-slate-700"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={linkSearch}
+              onChange={(e) => setLinkSearch(e.target.value)}
+              placeholder="Cari judul puisi, nama akun pengirim, atau kelas..."
+              className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-900/20"
+            />
+          </div>
+
+          <div className="max-h-64 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-lg">
+            {linkCandidates.length === 0 ? (
+              <p className="p-4 text-xs text-center text-slate-500">
+                Tidak ada puisi yang cocok dengan pencarian.
+              </p>
+            ) : (
+              linkCandidates.slice(0, 40).map((poem) => {
+                const alreadyLinked = matchedPoemIds.has(poem.poemId);
+                return (
+                  <div
+                    key={poem.poemId}
+                    className="p-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-medium text-slate-900 truncate">
+                        {poem.title}{' '}
+                        {!alreadyLinked ? (
+                          <span className="text-amber-700 font-normal">(Belum tertaut)</span>
+                        ) : (
+                          <span className="text-slate-400 font-normal">(Sudah tertaut)</span>
+                        )}
+                      </p>
+                      <p className="text-slate-500 truncate mt-0.5">
+                        Pengirim: {poem.authorName} · {poem.classOrSubject}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={linkingSavingId === poem.poemId}
+                      onClick={() => void handleConfirmLinkPoem(poem.poemId)}
+                      className="px-3 py-1.5 text-xs font-medium text-white bg-blue-900 rounded-md hover:bg-blue-800 whitespace-nowrap shrink-0 disabled:opacity-60"
+                    >
+                      {linkingSavingId === poem.poemId ? 'Menghubungkan...' : 'Hubungkan'}
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Compliance Data Table */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="overflow-x-auto">
@@ -443,16 +599,13 @@ export function ComplianceTrackerView() {
                 <th className="py-3 px-4">NIS / NIP</th>
                 <th className="py-3 px-4">Status Pengumpulan</th>
                 <th className="py-3 px-4">Karya Terkirim</th>
-                {isAdmin && <th className="py-3 px-4 text-right">Aksi</th>}
+                <th className="py-3 px-4 text-right">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
               {filteredList.length === 0 ? (
                 <tr>
-                  <td
-                    colSpan={isAdmin ? 7 : 6}
-                    className="py-10 px-4 text-center text-sm text-slate-500"
-                  >
+                  <td colSpan={7} className="py-10 px-4 text-center text-sm text-slate-500">
                     Tidak ada data peserta yang sesuai dengan filter saat ini.
                   </td>
                 </tr>
@@ -493,18 +646,34 @@ export function ComplianceTrackerView() {
                         <span className="text-slate-400">-</span>
                       )}
                     </td>
-                    {isAdmin && (
-                      <td className="py-3 px-4 text-right">
-                        <button
-                          type="button"
-                          onClick={() => void deleteRosterMember(member.rosterId)}
-                          title="Hapus dari daftar pantauan"
-                          className="p-1.5 text-slate-400 hover:text-red-700 transition-colors"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </td>
-                    )}
+                    <td className="py-3 px-4 text-right">
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        {!submitted && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setLinkingMember(member);
+                              setLinkSearch('');
+                              setLinkNotice(null);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-900 bg-blue-50 border border-blue-200 rounded-md hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0"
+                          >
+                            <Link2 className="w-3 h-3" />
+                            <span>Tautkan Puisi</span>
+                          </button>
+                        )}
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => void deleteRosterMember(member.rosterId)}
+                            title="Hapus dari daftar pantauan"
+                            className="p-1.5 text-slate-400 hover:text-red-700 transition-colors"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    </td>
                   </tr>
                 ))
               )}

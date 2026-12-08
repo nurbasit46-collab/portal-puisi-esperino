@@ -289,6 +289,11 @@ service cloud.firestore {
           (isTeacher() &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'curationStatus', 'anthologySection', 'anthologyOrder', 'updatedAt'
+            ])) ||
+          // Action 4: Teacher links poem to school roster or fixes author identity
+          (isTeacher() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'rosterId', 'authorName', 'classOrSubject', 'authorRole', 'updatedAt'
             ]))
         );
       allow delete: if isValidId(poemId) && isVerifiedUser() && (

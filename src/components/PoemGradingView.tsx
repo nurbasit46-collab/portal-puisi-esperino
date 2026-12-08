@@ -6,6 +6,7 @@ import {
   Clock,
   Download,
   Edit3,
+  Link2,
   Search,
   Trash2,
   XCircle,
@@ -15,7 +16,10 @@ import {
   ANTHOLOGY_SECTIONS,
   BLUEPRINT_LIMITS,
   POEM_THEMES,
+  STUDENT_CLASSES,
+  TEACHER_SUBJECTS,
   type CurationStatus,
+  type ParticipantRole,
   type PoemSubmission,
   type ReviewStatus,
 } from '../types/poetry';
@@ -26,11 +30,21 @@ export function PoemGradingView() {
     isAdmin,
     isTeacher,
     poems,
+    roster,
+    rosterCompliance,
+    ensureRosterLoaded,
     gradePoem,
     curatePoem,
     updateOwnPoem,
+    linkPoemToRoster,
     deletePoem,
   } = usePoetry();
+
+  useEffect(() => {
+    if (isTeacher) {
+      void ensureRosterLoaded();
+    }
+  }, [isTeacher, ensureRosterLoaded]);
 
   const [roleFilter, setRoleFilter] = useState<'semua' | 'siswa' | 'guru'>('semua');
   const [reviewFilter, setReviewFilter] = useState<'semua' | ReviewStatus>('semua');
@@ -53,6 +67,15 @@ export function PoemGradingView() {
   const [editTitle, setEditTitle] = useState('');
   const [editContent, setEditContent] = useState('');
   const [editNote, setEditNote] = useState('');
+
+  // Teacher/Admin author & roster link editor
+  const [editingLink, setEditingLink] = useState(false);
+  const [linkRosterId, setLinkRosterId] = useState('');
+  const [linkAuthorName, setLinkAuthorName] = useState('');
+  const [linkAuthorRole, setLinkAuthorRole] = useState<ParticipantRole>('siswa');
+  const [linkClassOrSubject, setLinkClassOrSubject] = useState('');
+  const [linkRosterSearch, setLinkRosterSearch] = useState('');
+  const [savingLink, setSavingLink] = useState(false);
 
   const multiSubmitterInfo = useMemo(() => {
     const groups = new Map<string, PoemSubmission[]>();
@@ -118,7 +141,76 @@ export function PoemGradingView() {
     setReviewStatus(activePoem.reviewStatus === 'menunggu' ? 'dinilai' : activePoem.reviewStatus);
     setGradeNotice(null);
     setEditingOwn(false);
+    setEditingLink(false);
   }, [activePoem?.poemId]);
+
+  const linkedRosterMember = useMemo(() => {
+    if (!activePoem || rosterCompliance.length === 0) return null;
+    const found = rosterCompliance.find((item) =>
+      item.poems.some((p) => p.poemId === activePoem.poemId)
+    );
+    return found?.member ?? null;
+  }, [activePoem, rosterCompliance]);
+
+  const filteredRosterOptions = useMemo(() => {
+    const q = linkRosterSearch.toLowerCase().trim();
+    const submittedIds = new Set(
+      rosterCompliance.filter((r) => r.submitted).map((r) => r.member.rosterId)
+    );
+    return roster
+      .filter((r) => {
+        if (!q) return true;
+        return `${r.fullName} ${r.classOrSubject} ${r.nipOrNis}`.toLowerCase().includes(q);
+      })
+      .sort((a, b) => {
+        const aMissing = submittedIds.has(a.rosterId) ? 1 : 0;
+        const bMissing = submittedIds.has(b.rosterId) ? 1 : 0;
+        if (aMissing !== bMissing) return aMissing - bMissing;
+        return a.fullName.localeCompare(b.fullName);
+      });
+  }, [roster, rosterCompliance, linkRosterSearch]);
+
+  const startEditLink = () => {
+    if (!activePoem) return;
+    setLinkRosterId(activePoem.rosterId || linkedRosterMember?.rosterId || '');
+    setLinkAuthorName(activePoem.authorName);
+    setLinkAuthorRole(activePoem.authorRole);
+    setLinkClassOrSubject(activePoem.classOrSubject);
+    setLinkRosterSearch('');
+    setEditingLink(true);
+    setGradeNotice(null);
+  };
+
+  const handleSelectRosterForLink = (rosterId: string) => {
+    setLinkRosterId(rosterId);
+    const member = roster.find((r) => r.rosterId === rosterId);
+    if (member) {
+      setLinkAuthorName(member.fullName);
+      setLinkAuthorRole(member.participantRole);
+      setLinkClassOrSubject(member.classOrSubject);
+    }
+  };
+
+  const handleSaveLinkEdit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!activePoem) return;
+    setSavingLink(true);
+    setGradeNotice(null);
+    try {
+      await linkPoemToRoster(activePoem.poemId, {
+        rosterId: linkRosterId,
+        authorName: linkAuthorName,
+        classOrSubject: linkClassOrSubject,
+        authorRole: linkAuthorRole,
+      });
+      setEditingLink(false);
+      setGradeNotice(
+        `Identitas penulis "${linkAuthorName.trim()}" (${linkClassOrSubject.trim()}) berhasil disimpan & dihubungkan.`
+      );
+    } finally {
+      setSavingLink(false);
+    }
+  };
 
   const liveTotal = diksi + tema + keaslian + irama;
 
@@ -442,9 +534,32 @@ export function PoemGradingView() {
                         {activePoem.lineCount} baris · {activePoem.wordCount} kata
                       </span>
                     </p>
+                    {isTeacher && roster.length > 0 && (
+                      <p className="text-xs mt-1.5">
+                        {linkedRosterMember ? (
+                          <span className="text-emerald-700 font-medium">
+                            Tertaut ke data peserta: {linkedRosterMember.fullName} ({linkedRosterMember.classOrSubject})
+                          </span>
+                        ) : (
+                          <span className="text-amber-700 font-medium">
+                            Belum terhubung dengan data peserta (roster)
+                          </span>
+                        )}
+                      </p>
+                    )}
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {isTeacher && (
+                      <button
+                        type="button"
+                        onClick={startEditLink}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-900 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <Link2 className="w-3.5 h-3.5" />
+                        <span>{linkedRosterMember ? 'Ubah Tautan Penulis' : 'Hubungkan ke Data Peserta'}</span>
+                      </button>
+                    )}
                     {activePoem.authorUid === user?.uid &&
                       activePoem.curationStatus !== 'terpilih' &&
                       !editingOwn && (
@@ -472,6 +587,134 @@ export function PoemGradingView() {
                     )}
                   </div>
                 </div>
+
+                {isTeacher && editingLink && (
+                  <form
+                    onSubmit={handleSaveLinkEdit}
+                    className="mt-4 p-4 rounded-lg border border-blue-200 bg-blue-50/60 space-y-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-slate-900">
+                        Edit Penulis &amp; Hubungkan ke Data Peserta (Roster)
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setEditingLink(false)}
+                        className="text-xs text-slate-500 hover:text-slate-800"
+                      >
+                        Tutup
+                      </button>
+                    </div>
+
+                    {roster.length > 0 && (
+                      <div className="space-y-2">
+                        <input
+                          type="text"
+                          value={linkRosterSearch}
+                          onChange={(e) => setLinkRosterSearch(e.target.value)}
+                          placeholder="Cari nama peserta di daftar roster..."
+                          className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
+                        />
+                        <select
+                          value={linkRosterId}
+                          onChange={(e) => handleSelectRosterForLink(e.target.value)}
+                          className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+                        >
+                          <option value="">-- Pilih dari daftar peserta (atau ketik manual di bawah) --</option>
+                          {filteredRosterOptions.map((item) => {
+                            const hasPoem = rosterCompliance.some(
+                              (rc) => rc.member.rosterId === item.rosterId && rc.submitted
+                            );
+                            return (
+                              <option key={item.rosterId} value={item.rosterId}>
+                                {hasPoem ? '[Sudah] ' : '[Belum] '}
+                                {item.fullName} ({item.classOrSubject})
+                              </option>
+                            );
+                          })}
+                        </select>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <input
+                        type="text"
+                        required
+                        maxLength={BLUEPRINT_LIMITS.displayNameMax}
+                        value={linkAuthorName}
+                        onChange={(e) => setLinkAuthorName(e.target.value)}
+                        placeholder="Nama Penulis"
+                        className="px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
+                      />
+                      <select
+                        value={linkAuthorRole}
+                        onChange={(e) => {
+                          const r = e.target.value as ParticipantRole;
+                          setLinkAuthorRole(r);
+                          if (r === 'guru' && (STUDENT_CLASSES as readonly string[]).includes(linkClassOrSubject)) {
+                            setLinkClassOrSubject(TEACHER_SUBJECTS[0]);
+                          } else if (r === 'siswa' && !(STUDENT_CLASSES as readonly string[]).includes(linkClassOrSubject)) {
+                            setLinkClassOrSubject(STUDENT_CLASSES[0]);
+                          }
+                        }}
+                        className="px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
+                      >
+                        <option value="siswa">Siswa</option>
+                        <option value="guru">Guru</option>
+                      </select>
+                      {linkAuthorRole === 'guru' ? (
+                        <select
+                          value={linkClassOrSubject}
+                          onChange={(e) => setLinkClassOrSubject(e.target.value)}
+                          className="px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
+                        >
+                          {!(TEACHER_SUBJECTS as readonly string[]).includes(linkClassOrSubject) &&
+                            linkClassOrSubject && (
+                              <option value={linkClassOrSubject}>{linkClassOrSubject}</option>
+                            )}
+                          {TEACHER_SUBJECTS.map((subj) => (
+                            <option key={subj} value={subj}>
+                              {subj}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <select
+                          value={linkClassOrSubject}
+                          onChange={(e) => setLinkClassOrSubject(e.target.value)}
+                          className="px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
+                        >
+                          {!(STUDENT_CLASSES as readonly string[]).includes(linkClassOrSubject) &&
+                            linkClassOrSubject && (
+                              <option value={linkClassOrSubject}>{linkClassOrSubject}</option>
+                            )}
+                          {STUDENT_CLASSES.map((cls) => (
+                            <option key={cls} value={cls}>
+                              Kelas {cls}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditingLink(false)}
+                        className="px-3 py-1.5 text-xs font-medium text-slate-600"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={savingLink}
+                        className="px-3.5 py-1.5 text-xs font-medium text-white bg-blue-900 rounded-lg hover:bg-blue-800 disabled:opacity-60"
+                      >
+                        {savingLink ? 'Menyimpan...' : 'Simpan & Hubungkan'}
+                      </button>
+                    </div>
+                  </form>
+                )}
 
                 {(activePoem.duplicateStatus === 'duplikat' ||
                   activePoem.duplicateStatus === 'mirip') && (

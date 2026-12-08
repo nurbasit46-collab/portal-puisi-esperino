@@ -123,6 +123,15 @@ interface PoetryContextValue {
   updateOwnProfile: (data: { displayName: string; classOrSubject: string; nipOrNis: string }) => Promise<void>;
   submitPoem: (input: SubmitPoemInput) => Promise<PoemSubmission>;
   updateOwnPoem: (poemId: string, input: SubmitPoemInput) => Promise<void>;
+  linkPoemToRoster: (
+    poemId: string,
+    data: {
+      rosterId: string;
+      authorName: string;
+      classOrSubject: string;
+      authorRole: ParticipantRole;
+    }
+  ) => Promise<void>;
   deletePoem: (poemId: string) => Promise<void>;
   gradePoem: (input: GradePoemInput) => Promise<void>;
   curatePoem: (input: CuratePoemInput) => Promise<void>;
@@ -149,10 +158,17 @@ function makeCleanId(prefix: string): string {
 }
 
 function normalizeNameKey(name: string, classOrSubject: string): string {
-  return `${name.toLowerCase().replace(/\s+/g, ' ').trim()}::${classOrSubject
+  const cleanName = name
     .toLowerCase()
+    .replace(/[.,'"]/g, ' ')
     .replace(/\s+/g, ' ')
-    .trim()}`;
+    .trim();
+  const cleanClass = classOrSubject
+    .toLowerCase()
+    .replace(/[.,'"]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return `${cleanName}::${cleanClass}`;
 }
 
 export function isQuotaExceededError(err: unknown): boolean {
@@ -706,6 +722,53 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
     [user, fingerprints, poems, isTeacher]
   );
 
+  const linkPoemToRoster = useCallback(
+    async (
+      poemId: string,
+      data: {
+        rosterId: string;
+        authorName: string;
+        classOrSubject: string;
+        authorRole: ParticipantRole;
+      }
+    ) => {
+      const cleanRosterId = data.rosterId.trim().slice(0, BLUEPRINT_LIMITS.idMaxLength);
+      const cleanAuthorName = data.authorName.trim().slice(0, BLUEPRINT_LIMITS.displayNameMax);
+      const cleanClass = data.classOrSubject.trim().slice(0, BLUEPRINT_LIMITS.classOrSubjectMax);
+      if (cleanAuthorName.length < BLUEPRINT_LIMITS.displayNameMin) {
+        throw new Error('Nama penulis minimal 2 karakter.');
+      }
+      if (!cleanClass) {
+        throw new Error('Kelas atau mata pelajaran wajib diisi.');
+      }
+      try {
+        await updateDoc(doc(db, 'poems', poemId), {
+          rosterId: cleanRosterId,
+          authorName: cleanAuthorName,
+          classOrSubject: cleanClass,
+          authorRole: data.authorRole,
+          updatedAt: serverTimestamp(),
+        });
+        setPoems((prev) =>
+          prev.map((p) =>
+            p.poemId === poemId
+              ? {
+                  ...p,
+                  rosterId: cleanRosterId,
+                  authorName: cleanAuthorName,
+                  classOrSubject: cleanClass,
+                  authorRole: data.authorRole,
+                }
+              : p
+          )
+        );
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `poems/${poemId}`);
+      }
+    },
+    []
+  );
+
   const deletePoem = useCallback(async (poemId: string) => {
     const batch = writeBatch(db);
     batch.delete(doc(db, 'poems', poemId));
@@ -1198,6 +1261,7 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
     updateOwnProfile,
     submitPoem,
     updateOwnPoem,
+    linkPoemToRoster,
     deletePoem,
     gradePoem,
     curatePoem,
