@@ -34,6 +34,7 @@ export function PoemGradingView() {
 
   const [roleFilter, setRoleFilter] = useState<'semua' | 'siswa' | 'guru'>('semua');
   const [reviewFilter, setReviewFilter] = useState<'semua' | ReviewStatus>('semua');
+  const [onlyMultiSubmitters, setOnlyMultiSubmitters] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedPoemId, setSelectedPoemId] = useState<string>('');
 
@@ -53,9 +54,36 @@ export function PoemGradingView() {
   const [editContent, setEditContent] = useState('');
   const [editNote, setEditNote] = useState('');
 
+  const multiSubmitterInfo = useMemo(() => {
+    const groups = new Map<string, PoemSubmission[]>();
+    for (const p of poems) {
+      if (p.authorRole !== 'siswa') continue;
+      const key = `${p.authorName.trim().toLowerCase()}::${p.classOrSubject.trim().toLowerCase()}`;
+      const list = groups.get(key) || [];
+      list.push(p);
+      groups.set(key, list);
+    }
+    const duplicatePoemIds = new Set<string>();
+    let studentCount = 0;
+    for (const list of groups.values()) {
+      if (list.length > 1) {
+        studentCount += 1;
+        list.forEach((p) => duplicatePoemIds.add(p.poemId));
+      }
+    }
+    return { studentCount, duplicatePoemIds };
+  }, [poems]);
+
+  useEffect(() => {
+    if (onlyMultiSubmitters && multiSubmitterInfo.duplicatePoemIds.size === 0) {
+      setOnlyMultiSubmitters(false);
+    }
+  }, [onlyMultiSubmitters, multiSubmitterInfo.duplicatePoemIds.size]);
+
   const filteredPoems = useMemo(() => {
     const q = searchTerm.toLowerCase().trim();
     return poems.filter((p) => {
+      if (onlyMultiSubmitters && !multiSubmitterInfo.duplicatePoemIds.has(p.poemId)) return false;
       if (roleFilter !== 'semua' && p.authorRole !== roleFilter) return false;
       if (reviewFilter !== 'semua' && p.reviewStatus !== reviewFilter) return false;
       if (q) {
@@ -64,7 +92,7 @@ export function PoemGradingView() {
       }
       return true;
     });
-  }, [poems, roleFilter, reviewFilter, searchTerm]);
+  }, [poems, onlyMultiSubmitters, multiSubmitterInfo, roleFilter, reviewFilter, searchTerm]);
 
   const activePoem: PoemSubmission | undefined = useMemo(() => {
     if (selectedPoemId) {
@@ -229,6 +257,27 @@ export function PoemGradingView() {
           </button>
         )}
       </div>
+
+      {isTeacher && multiSubmitterInfo.studentCount > 0 && (
+        <div className="p-3.5 rounded-xl border border-amber-200 bg-amber-50 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs text-amber-950">
+            Terdeteksi <strong>{multiSubmitterInfo.studentCount} siswa</strong> yang mengirim lebih dari 1 puisi sebelumnya ({multiSubmitterInfo.duplicatePoemIds.size} total naskah). Pengiriman baru kini sudah dibatasi 1 puisi per siswa, dan Anda dapat menyaring naskah ganda tersebut untuk dibersihkan.
+          </p>
+          <button
+            type="button"
+            onClick={() => setOnlyMultiSubmitters((v) => !v)}
+            className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+              onlyMultiSubmitters
+                ? 'bg-amber-900 text-white border-amber-900'
+                : 'bg-white text-amber-900 border-amber-300 hover:bg-amber-100'
+            }`}
+          >
+            {onlyMultiSubmitters
+              ? 'Tampilkan Semua Karya'
+              : `Saring Pengirim Ganda (${multiSubmitterInfo.duplicatePoemIds.size})`}
+          </button>
+        </div>
+      )}
 
       {/* Filters */}
       <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">

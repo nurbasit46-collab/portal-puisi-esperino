@@ -18,6 +18,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   query,
@@ -128,6 +129,7 @@ interface PoetryContextValue {
     uid: string,
     updates: { role?: UserRole; classOrSubject?: string; displayName?: string }
   ) => Promise<void>;
+  batchActivateTeachers: (uids: string[]) => Promise<number>;
   saveAnthologySettings: (settings: Omit<AnthologySettings, 'editionId' | 'updatedBy' | 'updatedAt'>) => Promise<void>;
   seedSampleSchoolData: () => Promise<void>;
   runFullDuplicateScan: () => Promise<number>;
@@ -197,7 +199,7 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
         displayName: displayName.length >= 2 ? displayName : 'Pengguna Sekolah',
         email: firebaseUser.email || 'pengguna@smpn1sukowono.sch.id',
         role: initialRole,
-        classOrSubject: initialRole === 'admin' ? 'Admin Literasi Sekolah' : '7A',
+        classOrSubject: initialRole === 'admin' ? 'Admin Literasi Sekolah' : '',
         nipOrNis: '',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -290,7 +292,7 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
     const fpQuery = query(
       collection(db, 'poem_fingerprints'),
       where('schoolCode', '==', 'SMPN1SUKOWONO'),
-      limit(300)
+      limit(2000)
     );
     const unsub = onSnapshot(
       fpQuery,
@@ -316,8 +318,8 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
     const roleIsPrivileged = isBootstrappedAdmin || profile.role === 'admin' || profile.role === 'guru';
 
     const poemsQuery = roleIsPrivileged
-      ? query(collection(db, 'poems'), limit(250))
-      : query(collection(db, 'poems'), where('authorUid', '==', user.uid), limit(100));
+      ? query(collection(db, 'poems'), limit(2000))
+      : query(collection(db, 'poems'), where('authorUid', '==', user.uid), limit(200));
 
     const unsubPoems = onSnapshot(
       poemsQuery,
@@ -345,7 +347,7 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
     const anthologyQuery = query(
       collection(db, 'poems'),
       where('curationStatus', '==', 'terpilih'),
-      limit(150)
+      limit(500)
     );
     const unsubAnthology = onSnapshot(
       anthologyQuery,
@@ -377,7 +379,7 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    const rosterQuery = query(collection(db, 'roster'), limit(300));
+    const rosterQuery = query(collection(db, 'roster'), limit(2000));
     const unsub = onSnapshot(
       rosterQuery,
       (snap) => {
@@ -412,7 +414,7 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    const usersQuery = query(collection(db, 'users'), limit(200));
+    const usersQuery = query(collection(db, 'users'), limit(2000));
     const unsub = onSnapshot(
       usersQuery,
       (snap) => {
@@ -506,7 +508,24 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
       if (content.length < BLUEPRINT_LIMITS.contentMin) throw new Error('Isi puisi minimal 10 karakter.');
       if (authorName.length < BLUEPRINT_LIMITS.displayNameMin) throw new Error('Nama penulis minimal 2 karakter.');
 
-      const poemId = makeCleanId('poem');
+      if (!isTeacher) {
+        const alreadyInState = poems.some((p) => p.authorUid === user.uid);
+        if (alreadyInState) {
+          throw new Error(
+            'Anda sudah mengumpulkan 1 puisi. Setiap siswa hanya diperbolehkan mengirim 1 puisi. Gunakan menu Riwayat & Nilai jika ingin mengedit naskah Anda.'
+          );
+        }
+        const existingSnap = await getDocs(
+          query(collection(db, 'poems'), where('authorUid', '==', user.uid), limit(1))
+        );
+        if (!existingSnap.empty) {
+          throw new Error(
+            'Anda sudah mengumpulkan 1 puisi. Setiap siswa hanya diperbolehkan mengirim 1 puisi. Gunakan menu Riwayat & Nilai jika ingin mengedit naskah Anda.'
+          );
+        }
+      }
+
+      const poemId = isTeacher ? makeCleanId('poem') : `poem_${user.uid}`;
       const fp = extractPoemFingerprint(content);
       const dupCheck = checkAgainstFingerprints(content, fingerprints, poems);
 
@@ -720,26 +739,29 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
       if (!user) throw new Error('Anda belum masuk.');
       const validItems = items
         .filter((item) => item.fullName.trim().length >= 2 && item.classOrSubject.trim().length >= 1)
-        .slice(0, 150);
+        .slice(0, 2000);
       if (validItems.length === 0) return 0;
 
-      const batch = writeBatch(db);
-      validItems.forEach((item, idx) => {
-        const rosterId = makeCleanId(`${item.participantRole}-${idx}`);
-        batch.set(doc(db, 'roster', rosterId), {
-          rosterId,
-          fullName: item.fullName.trim().slice(0, BLUEPRINT_LIMITS.displayNameMax),
-          participantRole: item.participantRole,
-          classOrSubject: item.classOrSubject.trim().slice(0, BLUEPRINT_LIMITS.classOrSubjectMax),
-          nipOrNis: item.nipOrNis.trim().slice(0, BLUEPRINT_LIMITS.nipOrNisMax),
-          createdBy: user.uid,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      });
-
+      const chunkSize = 400;
       try {
-        await batch.commit();
+        for (let offset = 0; offset < validItems.length; offset += chunkSize) {
+          const slice = validItems.slice(offset, offset + chunkSize);
+          const batch = writeBatch(db);
+          slice.forEach((item, idx) => {
+            const rosterId = makeCleanId(`${item.participantRole}-${offset + idx}`);
+            batch.set(doc(db, 'roster', rosterId), {
+              rosterId,
+              fullName: item.fullName.trim().slice(0, BLUEPRINT_LIMITS.displayNameMax),
+              participantRole: item.participantRole,
+              classOrSubject: item.classOrSubject.trim().slice(0, BLUEPRINT_LIMITS.classOrSubjectMax),
+              nipOrNis: item.nipOrNis.trim().slice(0, BLUEPRINT_LIMITS.nipOrNisMax),
+              createdBy: user.uid,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          });
+          await batch.commit();
+        }
         return validItems.length;
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, 'roster');
@@ -797,6 +819,27 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
     },
     []
   );
+
+  const batchActivateTeachers = useCallback(async (uids: string[]): Promise<number> => {
+    if (uids.length === 0) return 0;
+    const chunkSize = 400;
+    try {
+      for (let offset = 0; offset < uids.length; offset += chunkSize) {
+        const slice = uids.slice(offset, offset + chunkSize);
+        const batch = writeBatch(db);
+        slice.forEach((uid) => {
+          batch.update(doc(db, 'users', uid), {
+            role: 'guru',
+            updatedAt: serverTimestamp(),
+          });
+        });
+        await batch.commit();
+      }
+      return uids.length;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'users');
+    }
+  }, []);
 
   const saveAnthologySettings = useCallback(
     async (settings: Omit<AnthologySettings, 'editionId' | 'updatedBy' | 'updatedAt'>) => {
@@ -988,6 +1031,7 @@ export function PoetryProvider({ children }: { children: ReactNode }) {
     deleteRosterMember,
     updateUserRole,
     updateUserProfileByAdmin,
+    batchActivateTeachers,
     saveAnthologySettings,
     seedSampleSchoolData,
     runFullDuplicateScan,

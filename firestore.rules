@@ -245,6 +245,7 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (incoming().authorRole == 'siswa' || isTeacher() || isAdmin()) &&
+        (poemId == ('poem_' + request.auth.uid) || isTeacher() || isAdmin()) &&
         (
           (isAdmin() && incoming().authorUid is string) ||
           (incoming().authorUid == request.auth.uid &&

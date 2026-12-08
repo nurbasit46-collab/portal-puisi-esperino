@@ -16,6 +16,7 @@ import { ComplianceTrackerView } from './components/ComplianceTrackerView';
 import { DuplicateInspectorView } from './components/DuplicateInspectorView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginScreen } from './components/LoginScreen';
+import { OnboardingProfileScreen } from './components/OnboardingProfileScreen';
 import { OverviewDashboard, type NavTab } from './components/OverviewDashboard';
 import { PoemGradingView } from './components/PoemGradingView';
 import { SettingsAndRolesView } from './components/SettingsAndRolesView';
@@ -23,9 +24,12 @@ import { SubmitPoemView } from './components/SubmitPoemView';
 import { PoetryProvider, usePoetry } from './context/PoetryContext';
 
 function PortalWorkspace() {
-  const { authReady, user, profile, loadingData, isAdmin, isTeacher, logout } = usePoetry();
+  const { authReady, user, profile, loadingData, isAdmin, isTeacher, poems, logout } = usePoetry();
   const [activeTab, setActiveTab] = useState<NavTab>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const studentAlreadySubmitted =
+    !isTeacher && Boolean(user) && poems.some((p) => p.authorUid === user?.uid);
 
   useEffect(() => {
     if (authReady && user && profile && !isTeacher && activeTab === 'overview') {
@@ -48,6 +52,10 @@ function PortalWorkspace() {
 
   if (!user) {
     return <LoginScreen />;
+  }
+
+  if (profile && !isAdmin && !profile.classOrSubject.trim()) {
+    return <OnboardingProfileScreen />;
   }
 
   const navItems: { id: NavTab; label: string; icon: typeof LayoutDashboard; visible: boolean }[] = [
@@ -213,10 +221,10 @@ function PortalWorkspace() {
             </span>
             <button
               type="button"
-              onClick={() => handleSelectTab('submit')}
+              onClick={() => handleSelectTab(studentAlreadySubmitted ? 'poems' : 'submit')}
               className="px-3.5 py-1.5 text-xs font-medium text-white bg-blue-900 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
             >
-              Tulis Puisi
+              {studentAlreadySubmitted ? 'Puisi Saya' : 'Tulis Puisi'}
             </button>
           </div>
         </header>
@@ -237,7 +245,10 @@ function PortalWorkspace() {
                 <OverviewDashboard onNavigate={handleSelectTab} />
               )}
               {activeTab === 'submit' && (
-                <SubmitPoemView onSubmitted={() => setActiveTab('poems')} />
+                <SubmitPoemView
+                  onSubmitted={() => setActiveTab('poems')}
+                  onGoToPoems={() => setActiveTab('poems')}
+                />
               )}
               {activeTab === 'poems' && <PoemGradingView />}
               {activeTab === 'duplicates' && isTeacher && <DuplicateInspectorView />}

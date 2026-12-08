@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { CheckCircle2, Edit3, Save, Shield, UserCheck } from 'lucide-react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { CheckCircle2, Edit3, Save, Search, Shield, UserCheck } from 'lucide-react';
 import { usePoetry } from '../context/PoetryContext';
 import {
   BLUEPRINT_LIMITS,
@@ -11,6 +11,17 @@ import {
 } from '../types/poetry';
 import { DEFAULT_ANTHOLOGY_SETTINGS } from '../utils/sampleData';
 
+type UserFilterTab = 'semua' | 'pending_guru' | 'belum_pilih' | 'siswa' | 'guru' | 'admin';
+
+function isTeacherSubjectLabel(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  if ((TEACHER_SUBJECTS as readonly string[]).includes(trimmed)) return true;
+  if (trimmed === 'Admin Literasi Sekolah') return true;
+  const lower = trimmed.toLowerCase();
+  return lower.includes('guru') || lower.includes('kepala');
+}
+
 export function SettingsAndRolesView() {
   const {
     profile,
@@ -19,12 +30,13 @@ export function SettingsAndRolesView() {
     anthologySettings,
     updateOwnProfile,
     updateUserProfileByAdmin,
+    batchActivateTeachers,
     saveAnthologySettings,
   } = usePoetry();
 
   // Own profile form
   const [displayName, setDisplayName] = useState(profile?.displayName || '');
-  const [classOrSubject, setClassOrSubject] = useState(profile?.classOrSubject || '7A');
+  const [classOrSubject, setClassOrSubject] = useState(profile?.classOrSubject || '');
   const [nipOrNis, setNipOrNis] = useState(profile?.nipOrNis || '');
   const [profileNotice, setProfileNotice] = useState<string | null>(null);
   const [roleNotice, setRoleNotice] = useState<string | null>(null);
@@ -32,6 +44,9 @@ export function SettingsAndRolesView() {
   const [customSubjectText, setCustomSubjectText] = useState('');
   const [nameEditUid, setNameEditUid] = useState<string | null>(null);
   const [nameEditValue, setNameEditValue] = useState('');
+  const [userSearch, setUserSearch] = useState('');
+  const [userFilter, setUserFilter] = useState<UserFilterTab>('semua');
+  const [activatingBatch, setActivatingBatch] = useState(false);
 
   // Anthology settings form (Admin)
   const [bookTitle, setBookTitle] = useState(
@@ -102,6 +117,55 @@ export function SettingsAndRolesView() {
       submissionDeadline,
     });
     setAnthologyNotice('Pengaturan edisi buku antologi berhasil disimpan.');
+  };
+
+  const pendingTeachers = useMemo(
+    () =>
+      usersList.filter(
+        (u) => u.role === 'siswa' && isTeacherSubjectLabel(u.classOrSubject)
+      ),
+    [usersList]
+  );
+
+  const unchosenUsersCount = useMemo(
+    () => usersList.filter((u) => !u.classOrSubject.trim()).length,
+    [usersList]
+  );
+
+  const filteredUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    return usersList.filter((u) => {
+      if (userFilter === 'pending_guru') {
+        if (!(u.role === 'siswa' && isTeacherSubjectLabel(u.classOrSubject))) return false;
+      } else if (userFilter === 'belum_pilih') {
+        if (u.classOrSubject.trim()) return false;
+      } else if (userFilter !== 'semua' && u.role !== userFilter) {
+        return false;
+      }
+
+      if (q) {
+        const hay = `${u.displayName} ${u.email} ${u.classOrSubject}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [usersList, userFilter, userSearch]);
+
+  const handleBatchActivateTeachers = async () => {
+    if (pendingTeachers.length === 0) return;
+    setActivatingBatch(true);
+    setRoleNotice(null);
+    try {
+      const updated = await batchActivateTeachers(pendingTeachers.map((u) => u.uid));
+      setRoleNotice(
+        `Berhasil mengaktifkan ${updated} akun guru/kepala sekolah sekaligus.`
+      );
+      if (userFilter === 'pending_guru') {
+        setUserFilter('guru');
+      }
+    } finally {
+      setActivatingBatch(false);
+    }
   };
 
   return (
@@ -342,10 +406,31 @@ export function SettingsAndRolesView() {
                   </h2>
                 </div>
                 <p className="text-xs text-slate-500 mt-1">
-                  Setiap pengguna baru otomatis berstatus Siswa (7A). Ubah Peran Akses serta Kelas / Mapel / Jabatan (seperti Guru Mapel atau Kepala Sekolah) langsung pada tabel di bawah.
+                  Pengguna baru memilih sendiri status Siswa (kelas) atau Guru / Kepala Sekolah saat login pertama. Admin tetap dapat mencari, mengedit kelas jika ada kesalahan input, atau mengaktifkan akses guru sekaligus di bawah ini.
                 </p>
               </div>
+              <div className="text-xs font-mono text-slate-500 tabular-nums whitespace-nowrap shrink-0">
+                Menampilkan {filteredUsers.length} dari {usersList.length} akun
+              </div>
             </div>
+
+            {pendingTeachers.length > 0 && (
+              <div className="p-3.5 rounded-lg border border-amber-200 bg-amber-50 flex flex-wrap items-center justify-between gap-3">
+                <div className="text-xs text-amber-950">
+                  <strong>{pendingTeachers.length} akun Guru / Kepala Sekolah</strong> sudah memilih mapel/jabatan dan menunggu aktivasi peran akses Guru.
+                </div>
+                <button
+                  type="button"
+                  disabled={activatingBatch}
+                  onClick={() => void handleBatchActivateTeachers()}
+                  className="px-3.5 py-1.5 text-xs font-medium text-white bg-blue-900 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+                >
+                  {activatingBatch
+                    ? 'Mengaktifkan...'
+                    : `Aktifkan Semua Guru Terdaftar (${pendingTeachers.length})`}
+                </button>
+              </div>
+            )}
 
             {usersList.some(
               (u) =>
@@ -373,12 +458,55 @@ export function SettingsAndRolesView() {
                       });
                     }
                   }}
-                  className="px-3 py-1.5 text-xs font-medium text-white bg-blue-900 rounded-lg hover:bg-blue-800 transition-colors"
+                  className="px-3 py-1.5 text-xs font-medium text-white bg-blue-900 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
                 >
                   Tetapkan Tuka sebagai Kepala Sekolah
                 </button>
               </div>
             )}
+
+            {/* Filter & Search Bar */}
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { id: 'semua', label: `Semua (${usersList.length})` },
+                    { id: 'pending_guru', label: `Menunggu Aktivasi Guru (${pendingTeachers.length})` },
+                    { id: 'belum_pilih', label: `Belum Pilih (${unchosenUsersCount})` },
+                    { id: 'siswa', label: 'Siswa' },
+                    { id: 'guru', label: 'Guru' },
+                    { id: 'admin', label: 'Admin' },
+                  ] as const
+                ).map((tab) => {
+                  const active = userFilter === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setUserFilter(tab.id)}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                        active
+                          ? 'bg-blue-900 text-white border-blue-900'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="relative w-full lg:w-72">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={userSearch}
+                  onChange={(e) => setUserSearch(e.target.value)}
+                  placeholder="Cari nama, email, kelas/mapel..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-900/20"
+                />
+              </div>
+            </div>
 
             {roleNotice && (
               <div className="p-3 rounded-lg border border-emerald-200 bg-emerald-50 text-xs text-emerald-900 flex items-center gap-2">
@@ -398,199 +526,233 @@ export function SettingsAndRolesView() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {usersList.map((u: UserProfile) => {
-                    const isPrimaryAdmin = u.email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL;
-                    const isStudentClass = (STUDENT_CLASSES as readonly string[]).includes(
-                      u.classOrSubject
-                    );
-                    const isTeacherPreset = (TEACHER_SUBJECTS as readonly string[]).includes(
-                      u.classOrSubject
-                    );
-                    const isEditingCustom = customEditUid === u.uid;
-                    const isEditingName = nameEditUid === u.uid;
-
-                    const handleRoleChange = async (nextRole: UserRole) => {
-                      let nextClassOrSubject = u.classOrSubject;
-                      if ((nextRole === 'guru' || nextRole === 'admin') && isStudentClass) {
-                        nextClassOrSubject = u.displayName.toLowerCase().includes('tuka')
-                          ? 'Kepala Sekolah'
-                          : 'Guru Bahasa Indonesia';
-                      } else if (nextRole === 'siswa' && !isStudentClass) {
-                        nextClassOrSubject = STUDENT_CLASSES[0];
-                      }
-
-                      await updateUserProfileByAdmin(u.uid, {
-                        role: nextRole,
-                        classOrSubject: nextClassOrSubject,
-                      });
-                      setRoleNotice(
-                        `Peran "${u.displayName}" diperbarui menjadi ${nextRole.toUpperCase()} (${nextClassOrSubject}).`
+                  {filteredUsers.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="py-8 px-4 text-center text-slate-500">
+                        Tidak ada akun yang sesuai dengan filter atau pencarian saat ini.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredUsers.map((u: UserProfile) => {
+                      const isPrimaryAdmin = u.email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL;
+                      const isStudentClass = (STUDENT_CLASSES as readonly string[]).includes(
+                        u.classOrSubject
                       );
-                    };
-
-                    const handleSubjectSelect = async (val: string) => {
-                      if (val === '__custom__') {
-                        setCustomEditUid(u.uid);
-                        setCustomSubjectText(u.classOrSubject);
-                        return;
-                      }
-                      setCustomEditUid(null);
-                      await updateUserProfileByAdmin(u.uid, {
-                        classOrSubject: val,
-                      });
-                      setRoleNotice(
-                        `Mapel/Jabatan "${u.displayName}" diperbarui menjadi ${val}.`
+                      const isTeacherPreset = (TEACHER_SUBJECTS as readonly string[]).includes(
+                        u.classOrSubject
                       );
-                    };
+                      const isPendingTeacher =
+                        u.role === 'siswa' && isTeacherSubjectLabel(u.classOrSubject);
+                      const isEditingCustom = customEditUid === u.uid;
+                      const isEditingName = nameEditUid === u.uid;
 
-                    const handleSaveCustomSubject = async () => {
-                      if (!customSubjectText.trim()) return;
-                      await updateUserProfileByAdmin(u.uid, {
-                        classOrSubject: customSubjectText,
-                      });
-                      setRoleNotice(
-                        `Mapel/Jabatan "${u.displayName}" diperbarui menjadi ${customSubjectText.trim()}.`
-                      );
-                      setCustomEditUid(null);
-                    };
+                      const handleRoleChange = async (nextRole: UserRole) => {
+                        let nextClassOrSubject = u.classOrSubject;
+                        if ((nextRole === 'guru' || nextRole === 'admin') && (isStudentClass || !u.classOrSubject.trim())) {
+                          nextClassOrSubject = u.displayName.toLowerCase().includes('tuka')
+                            ? 'Kepala Sekolah'
+                            : 'Guru Bahasa Indonesia';
+                        } else if (nextRole === 'siswa' && !isStudentClass && u.classOrSubject.trim()) {
+                          nextClassOrSubject = STUDENT_CLASSES[0];
+                        }
 
-                    const handleSaveName = async () => {
-                      if (nameEditValue.trim().length < 2) return;
-                      await updateUserProfileByAdmin(u.uid, {
-                        displayName: nameEditValue,
-                      });
-                      setRoleNotice(`Nama pengguna diperbarui menjadi "${nameEditValue.trim()}".`);
-                      setNameEditUid(null);
-                    };
+                        await updateUserProfileByAdmin(u.uid, {
+                          role: nextRole,
+                          classOrSubject: nextClassOrSubject,
+                        });
+                        setRoleNotice(
+                          `Peran "${u.displayName}" diperbarui menjadi ${nextRole.toUpperCase()} (${nextClassOrSubject || 'Belum pilih'}).`
+                        );
+                      };
 
-                    return (
-                      <tr key={u.uid}>
-                        <td className="py-2.5 px-4 font-medium text-slate-900">
-                          {isEditingName ? (
-                            <div className="flex items-center gap-1.5">
-                              <input
-                                type="text"
-                                maxLength={BLUEPRINT_LIMITS.displayNameMax}
-                                value={nameEditValue}
-                                onChange={(e) => setNameEditValue(e.target.value)}
-                                className="px-2 py-1 text-xs bg-white border border-slate-300 rounded-md w-40"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => void handleSaveName()}
-                                className="px-2 py-1 text-xs font-medium text-white bg-blue-900 rounded-md"
-                              >
-                                Simpan
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setNameEditUid(null)}
-                                className="px-1.5 py-1 text-xs text-slate-500"
-                              >
-                                Batal
-                              </button>
-                            </div>
-                          ) : (
-                            <div className="flex items-center gap-1.5">
-                              <span>{u.displayName}</span>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setNameEditUid(u.uid);
-                                  setNameEditValue(u.displayName);
-                                }}
-                                title="Edit nama pengguna"
-                                className="p-1 text-slate-400 hover:text-slate-700"
-                              >
-                                <Edit3 className="w-3 h-3" />
-                              </button>
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-4 font-mono text-slate-600">{u.email}</td>
-                        <td className="py-2.5 px-4">
-                          {isEditingCustom ? (
-                            <div className="flex items-center gap-1.5">
-                              <input
-                                type="text"
-                                maxLength={BLUEPRINT_LIMITS.classOrSubjectMax}
-                                value={customSubjectText}
-                                onChange={(e) => setCustomSubjectText(e.target.value)}
-                                placeholder="Contoh: Kepala Sekolah"
-                                className="px-2 py-1 text-xs bg-white border border-slate-300 rounded-md w-44"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => void handleSaveCustomSubject()}
-                                className="px-2 py-1 text-xs font-medium text-white bg-blue-900 rounded-md"
-                              >
-                                Simpan
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setCustomEditUid(null)}
-                                className="px-1.5 py-1 text-xs text-slate-500"
-                              >
-                                Batal
-                              </button>
-                            </div>
-                          ) : (
-                            <div className="space-y-1">
+                      const handleSubjectSelect = async (val: string) => {
+                        if (!val) return;
+                        if (val === '__custom__') {
+                          setCustomEditUid(u.uid);
+                          setCustomSubjectText(u.classOrSubject);
+                          return;
+                        }
+                        setCustomEditUid(null);
+                        await updateUserProfileByAdmin(u.uid, {
+                          classOrSubject: val,
+                        });
+                        setRoleNotice(
+                          `Mapel/Kelas "${u.displayName}" diperbarui menjadi ${val}.`
+                        );
+                      };
+
+                      const handleSaveCustomSubject = async () => {
+                        if (!customSubjectText.trim()) return;
+                        await updateUserProfileByAdmin(u.uid, {
+                          classOrSubject: customSubjectText,
+                        });
+                        setRoleNotice(
+                          `Mapel/Jabatan "${u.displayName}" diperbarui menjadi ${customSubjectText.trim()}.`
+                        );
+                        setCustomEditUid(null);
+                      };
+
+                      const handleSaveName = async () => {
+                        if (nameEditValue.trim().length < 2) return;
+                        await updateUserProfileByAdmin(u.uid, {
+                          displayName: nameEditValue,
+                        });
+                        setRoleNotice(`Nama pengguna diperbarui menjadi "${nameEditValue.trim()}".`);
+                        setNameEditUid(null);
+                      };
+
+                      return (
+                        <tr key={u.uid}>
+                          <td className="py-2.5 px-4 font-medium text-slate-900">
+                            {isEditingName ? (
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="text"
+                                  maxLength={BLUEPRINT_LIMITS.displayNameMax}
+                                  value={nameEditValue}
+                                  onChange={(e) => setNameEditValue(e.target.value)}
+                                  className="px-2 py-1 text-xs bg-white border border-slate-300 rounded-md w-40"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => void handleSaveName()}
+                                  className="px-2 py-1 text-xs font-medium text-white bg-blue-900 rounded-md"
+                                >
+                                  Simpan
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setNameEditUid(null)}
+                                  className="px-1.5 py-1 text-xs text-slate-500"
+                                >
+                                  Batal
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="flex items-center gap-1.5">
+                                <span>{u.displayName}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setNameEditUid(u.uid);
+                                    setNameEditValue(u.displayName);
+                                  }}
+                                  title="Edit nama pengguna"
+                                  className="p-1 text-slate-400 hover:text-slate-700"
+                                >
+                                  <Edit3 className="w-3 h-3" />
+                                </button>
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-4 font-mono text-slate-600">{u.email}</td>
+                          <td className="py-2.5 px-4">
+                            {isEditingCustom ? (
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="text"
+                                  maxLength={BLUEPRINT_LIMITS.classOrSubjectMax}
+                                  value={customSubjectText}
+                                  onChange={(e) => setCustomSubjectText(e.target.value)}
+                                  placeholder="Contoh: Kepala Sekolah"
+                                  className="px-2 py-1 text-xs bg-white border border-slate-300 rounded-md w-44"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => void handleSaveCustomSubject()}
+                                  className="px-2 py-1 text-xs font-medium text-white bg-blue-900 rounded-md"
+                                >
+                                  Simpan
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setCustomEditUid(null)}
+                                  className="px-1.5 py-1 text-xs text-slate-500"
+                                >
+                                  Batal
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="space-y-1">
+                                <select
+                                  value={u.classOrSubject}
+                                  onChange={(e) => void handleSubjectSelect(e.target.value)}
+                                  className="px-2.5 py-1 bg-white border border-slate-300 rounded-md text-slate-800"
+                                >
+                                  {!u.classOrSubject && (
+                                    <option value="">-- Belum Memilih Kelas / Mapel --</option>
+                                  )}
+                                  {!isTeacherPreset &&
+                                    !isStudentClass &&
+                                    u.classOrSubject &&
+                                    u.classOrSubject !== 'Admin Literasi Sekolah' && (
+                                      <option value={u.classOrSubject}>{u.classOrSubject}</option>
+                                    )}
+                                  <optgroup label="Jabatan &amp; Mata Pelajaran Guru">
+                                    {TEACHER_SUBJECTS.map((subj) => (
+                                      <option key={subj} value={subj}>
+                                        {subj}
+                                      </option>
+                                    ))}
+                                    <option value="Admin Literasi Sekolah">
+                                      Admin Literasi Sekolah
+                                    </option>
+                                  </optgroup>
+                                  <optgroup label="Kelas Siswa">
+                                    {STUDENT_CLASSES.map((cls) => (
+                                      <option key={cls} value={cls}>
+                                        Kelas {cls}
+                                      </option>
+                                    ))}
+                                  </optgroup>
+                                  <option value="__custom__">+ Ketik Jabatan/Mapel Lain...</option>
+                                </select>
+                                {u.role === 'guru' && isStudentClass && (
+                                  <p className="text-[11px] text-amber-700">
+                                    Status masih kelas siswa — ubah ke Mapel atau Kepala Sekolah
+                                  </p>
+                                )}
+                                {isPendingTeacher && (
+                                  <p className="text-[11px] text-blue-800">
+                                    Terdaftar sebagai guru/kepala sekolah — menunggu aktivasi peran Guru
+                                  </p>
+                                )}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-4">
+                            <div className="flex flex-wrap items-center gap-2">
                               <select
-                                value={u.classOrSubject}
-                                onChange={(e) => void handleSubjectSelect(e.target.value)}
-                                className="px-2.5 py-1 bg-white border border-slate-300 rounded-md text-slate-800"
+                                value={u.role}
+                                disabled={isPrimaryAdmin}
+                                onChange={(e) => void handleRoleChange(e.target.value as UserRole)}
+                                className="px-2.5 py-1 bg-white border border-slate-300 rounded-md disabled:opacity-60"
                               >
-                                {!isTeacherPreset && !isStudentClass && u.classOrSubject && (
-                                  <option value={u.classOrSubject}>{u.classOrSubject}</option>
-                                )}
-                                {u.role !== 'siswa' && isStudentClass && (
-                                  <option value={u.classOrSubject}>
-                                    {u.classOrSubject} (Kelas Siswa)
-                                  </option>
-                                )}
-                                <optgroup label="Jabatan &amp; Mata Pelajaran Guru">
-                                  {TEACHER_SUBJECTS.map((subj) => (
-                                    <option key={subj} value={subj}>
-                                      {subj}
-                                    </option>
-                                  ))}
-                                  <option value="Admin Literasi Sekolah">
-                                    Admin Literasi Sekolah
-                                  </option>
-                                </optgroup>
-                                <optgroup label="Kelas Siswa">
-                                  {STUDENT_CLASSES.map((cls) => (
-                                    <option key={cls} value={cls}>
-                                      Kelas {cls}
-                                    </option>
-                                  ))}
-                                </optgroup>
-                                <option value="__custom__">+ Ketik Jabatan/Mapel Lain...</option>
+                                <option value="siswa">Siswa</option>
+                                <option value="guru">Guru</option>
+                                <option value="admin">Admin</option>
                               </select>
-                              {u.role === 'guru' && isStudentClass && (
-                                <p className="text-[11px] text-amber-700">
-                                  Status masih kelas siswa — ubah ke Mapel atau Kepala Sekolah
-                                </p>
+                              {isPendingTeacher && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void updateUserProfileByAdmin(u.uid, { role: 'guru' }).then(() => {
+                                      setRoleNotice(
+                                        `Akses Guru untuk "${u.displayName}" (${u.classOrSubject}) telah diaktifkan.`
+                                      );
+                                    })
+                                  }
+                                  className="px-2.5 py-1 text-xs font-medium text-white bg-blue-900 rounded-md hover:bg-blue-800 whitespace-nowrap shrink-0"
+                                >
+                                  Aktifkan Guru
+                                </button>
                               )}
                             </div>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-4">
-                          <select
-                            value={u.role}
-                            disabled={isPrimaryAdmin}
-                            onChange={(e) => void handleRoleChange(e.target.value as UserRole)}
-                            className="px-2.5 py-1 bg-white border border-slate-300 rounded-md disabled:opacity-60"
-                          >
-                            <option value="siswa">Siswa</option>
-                            <option value="guru">Guru</option>
-                            <option value="admin">Admin</option>
-                          </select>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
                 </tbody>
               </table>
             </div>

@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { AlertTriangle, CheckCircle2, FileSearch, Send, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Edit3, FileSearch, Lock, Send, ShieldCheck } from 'lucide-react';
 import { usePoetry } from '../context/PoetryContext';
 import {
   BLUEPRINT_LIMITS,
@@ -12,10 +12,12 @@ import { checkAgainstFingerprints, extractPoemFingerprint } from '../utils/dupli
 
 interface SubmitPoemViewProps {
   onSubmitted?: () => void;
+  onGoToPoems?: () => void;
 }
 
-export function SubmitPoemView({ onSubmitted }: SubmitPoemViewProps) {
+export function SubmitPoemView({ onSubmitted, onGoToPoems }: SubmitPoemViewProps) {
   const {
+    user,
     profile,
     isAdmin,
     isTeacher,
@@ -33,7 +35,9 @@ export function SubmitPoemView({ onSubmitted }: SubmitPoemViewProps) {
   const [classOrSubject, setClassOrSubject] = useState(
     profile?.role === 'guru'
       ? profile.classOrSubject || TEACHER_SUBJECTS[0]
-      : STUDENT_CLASSES[0]
+      : profile?.classOrSubject && (STUDENT_CLASSES as readonly string[]).includes(profile.classOrSubject)
+        ? profile.classOrSubject
+        : STUDENT_CLASSES[0]
   );
   const [title, setTitle] = useState('');
   const theme = POEM_THEMES[0];
@@ -131,6 +135,80 @@ export function SubmitPoemView({ onSubmitted }: SubmitPoemViewProps) {
   };
 
   const filteredRoster = roster.filter((r) => r.participantRole === authorRole);
+
+  const ownExistingPoems = useMemo(() => {
+    if (!user || isTeacher) return [];
+    return poems.filter((p) => p.authorUid === user.uid);
+  }, [poems, user, isTeacher]);
+
+  if (!isTeacher && ownExistingPoems.length > 0) {
+    const firstPoem = ownExistingPoems[0];
+    return (
+      <div className="space-y-6">
+        <div>
+          <h1 className="font-serif text-2xl sm:text-3xl font-semibold text-slate-900">
+            Status Pengumpulan Puisi
+          </h1>
+          <p className="text-sm text-slate-600 mt-1">
+            Setiap akun siswa dibatasi maksimal 1 karya puisi untuk menjaga ketertiban arsip dan penilaian.
+          </p>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8 max-w-3xl space-y-5">
+          <div className="flex items-start gap-3.5">
+            <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 shrink-0">
+              <Lock className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">
+                Anda Sudah Mengumpulkan Puisi
+              </h2>
+              <p className="text-sm text-slate-600 mt-1 leading-relaxed">
+                Pengiriman puisi baru sudah dikunci karena karya Anda telah tercatat di sistem. Jika ingin memperbaiki judul atau isi bait puisi, silakan edit karya yang sudah ada melalui menu <strong>Riwayat &amp; Nilai</strong>.
+              </p>
+            </div>
+          </div>
+
+          <div className="border border-slate-200 rounded-lg bg-slate-50 p-4 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-serif text-lg font-semibold text-slate-900">
+                {firstPoem.title}
+              </p>
+              <span className="font-mono text-xs font-medium text-blue-900 tabular-nums">
+                {firstPoem.reviewStatus === 'dinilai'
+                  ? `Nilai: ${firstPoem.totalScore} / 100`
+                  : firstPoem.reviewStatus === 'revisi'
+                    ? 'Perlu Revisi'
+                    : 'Menunggu Penilaian'}
+              </span>
+            </div>
+            <p className="text-xs text-slate-600">
+              Penulis: {firstPoem.authorName} · Kelas {firstPoem.classOrSubject} · Tema: {firstPoem.theme}
+            </p>
+            <p className="text-xs text-slate-500 font-mono tabular-nums">
+              {firstPoem.lineCount} baris · {firstPoem.wordCount} kata · Status Antologi: {firstPoem.curationStatus}
+            </p>
+            {ownExistingPoems.length > 1 && (
+              <p className="text-xs text-amber-800 pt-1">
+                Tercatat ada {ownExistingPoems.length} naskah pada akun Anda sebelumnya. Guru/Admin dapat membantu menghapus naskah ganda yang tidak terpakai.
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-3">
+            <button
+              type="button"
+              onClick={() => (onGoToPoems ? onGoToPoems() : onSubmitted?.())}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-blue-900 rounded-lg hover:bg-blue-800 transition-colors"
+            >
+              <Edit3 className="w-4 h-4" />
+              <span>Lihat &amp; Edit Puisi Saya</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -413,6 +491,11 @@ export function SubmitPoemView({ onSubmitted }: SubmitPoemViewProps) {
               <li>3. Keaslian &amp; Kreativitas Gagasan (maks. 25 poin)</li>
               <li>4. Rima, Irama &amp; Tipografi Bait (maks. 25 poin)</li>
             </ul>
+            {!isTeacher && (
+              <p className="text-xs text-slate-500 pt-2 border-t border-slate-100">
+                Ketentuan: Setiap siswa hanya dapat mengirim 1 karya puisi. Perubahan naskah selanjutnya dilakukan melalui menu Riwayat &amp; Nilai.
+              </p>
+            )}
             {isAdmin && (
               <p className="text-xs text-slate-500 pt-2 border-t border-slate-100">
                 Mode Admin aktif: Anda juga dapat menginputkan karya siswa/guru secara kolektif melalui formulir ini.
