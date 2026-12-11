@@ -16,7 +16,7 @@ export function OnboardingProfileScreen() {
     profile?.displayName || user?.displayName || ''
   );
   const [selectedClass, setSelectedClass] = useState<string>(STUDENT_CLASSES[0]);
-  const [selectedSubject, setSelectedSubject] = useState<string>(TEACHER_SUBJECTS[1]);
+  const [selectedSubject, setSelectedSubject] = useState<string>('Guru Bahasa Indonesia');
   const [customSubject, setCustomSubject] = useState('');
   const [nipOrNis, setNipOrNis] = useState(profile?.nipOrNis || '');
   const [saving, setSaving] = useState(false);
@@ -135,7 +135,7 @@ export function OnboardingProfileScreen() {
               >
                 <div className="flex items-center gap-2 font-semibold text-sm">
                   <Users className="w-4 h-4 text-blue-900" />
-                  <span>Guru / Kepala Sekolah</span>
+                  <span>Guru / Kepala Sekolah / Pengawas</span>
                 </div>
                 <p className="text-xs text-slate-500 mt-1">
                   Menyetor puisi antologi atau menilai karya siswa.

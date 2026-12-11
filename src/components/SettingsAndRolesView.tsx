@@ -19,7 +19,7 @@ function isTeacherSubjectLabel(value: string): boolean {
   if ((TEACHER_SUBJECTS as readonly string[]).includes(trimmed)) return true;
   if (trimmed === 'Admin Literasi Sekolah') return true;
   const lower = trimmed.toLowerCase();
-  return lower.includes('guru') || lower.includes('kepala');
+  return lower.includes('guru') || lower.includes('kepala') || lower.includes('pengawas');
 }
 
 export function SettingsAndRolesView() {
